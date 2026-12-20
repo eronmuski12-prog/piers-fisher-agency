@@ -1,0 +1,61 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    // Replace REPLACE_WITH_ADMIN_UID with your Firebase Auth admin user's UID.
+    // Note: Firebase Storage security rules cannot call Firestore directly unless
+    // using custom claims, so keep this UID synchronized with firestore.rules.
+    function isAdmin() {
+      return request.auth != null && request.auth.uid == 'REPLACE_WITH_ADMIN_UID';
+    }
+
+    function isValidResumeType() {
+      return request.resource.contentType == 'application/pdf'
+        || request.resource.contentType == 'application/msword'
+        || request.resource.contentType == 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+    }
+
+    // Public resume uploads strictly scoped to /resumes/{random-id}/{fileName},
+    // max 5 MB, PDF / DOC / DOCX only. Only admin may read, list, or delete.
+    match /resumes/{uploadId}/{fileName} {
+      allow create: if request.resource != null
+        && request.resource.size > 0
+        && request.resource.size <= 5 * 1024 * 1024
+        && isValidResumeType()
+        && uploadId.size() >= 8
+        && uploadId.size() <= 120
+        && fileName.size() >= 3
+        && fileName.size() <= 200;
+      allow read, delete: if isAdmin();
+      allow update: if false;
+    }
+
+    function isValidSiteImageType() {
+      return request.resource.contentType == 'image/jpeg'
+        || request.resource.contentType == 'image/png'
+        || request.resource.contentType == 'image/webp';
+    }
+
+    // Managed website image uploads: public read, admin-only create/delete,
+    // JPG / PNG / WebP only, max 5 MB.
+    match /siteImages/{uploadId}/{fileName} {
+      allow read: if true;
+      allow create: if isAdmin()
+        && request.resource != null
+        && request.resource.size > 0
+        && request.resource.size <= 5 * 1024 * 1024
+        && isValidSiteImageType()
+        && uploadId.size() >= 8
+        && uploadId.size() <= 120
+        && fileName.size() >= 3
+        && fileName.size() <= 200;
+      allow delete: if isAdmin();
+      allow update: if false;
+    }
+
+    // Default deny all other paths
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

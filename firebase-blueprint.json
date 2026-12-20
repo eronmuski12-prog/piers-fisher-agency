@@ -1,0 +1,348 @@
+{
+  "entities": {
+    "Admin": {
+      "title": "Admin",
+      "description": "Authorized partner UID registry entry granting access to the admin console.",
+      "type": "object",
+      "properties": {
+        "role": {
+          "type": "string",
+          "enum": ["admin"],
+          "description": "Assigned administrative role."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200,
+          "description": "Partner email address associated with this UID."
+        }
+      },
+      "required": ["role"]
+    },
+    "Job": {
+      "title": "Job",
+      "description": "Executive search or direct-hire mandate published to the Piers Fisher Agency job board.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "company": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "companyName": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "companyOverview": { "type": "string", "maxLength": 3000 },
+        "companyLogoUrl": { "type": "string", "maxLength": 600 },
+        "industry": {
+          "type": "string",
+          "enum": [
+            "Financial Services",
+            "Technology",
+            "Healthcare & Life Sciences",
+            "Legal & Compliance",
+            "Architecture & Engineering",
+            "Consumer & Retail",
+            "Private Equity"
+          ]
+        },
+        "location": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "region": { "type": "string", "enum": ["US", "International"] },
+        "type": {
+          "type": "string",
+          "enum": ["Executive Search", "Permanent", "Contract", "Advisory"]
+        },
+        "employmentType": { "type": "string", "maxLength": 100 },
+        "workMode": { "type": "string", "enum": ["On-site", "Hybrid", "Remote"] },
+        "salaryMin": { "type": "number" },
+        "salaryMax": { "type": "number" },
+        "salaryUnit": { "type": "string", "enum": ["year", "hour"] },
+        "salaryNote": { "type": "string", "maxLength": 300 },
+        "salaryLabel": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "postedDate": { "type": "string", "minLength": 4, "maxLength": 40 },
+        "applicationDeadline": { "type": "string", "maxLength": 40 },
+        "urgency": { "type": "string", "enum": ["Standard", "Urgent", "Critical"] },
+        "status": { "type": "string", "enum": ["open", "filled", "on_hold", "closed"] },
+        "filledAt": { "type": "string", "format": "date-time" },
+        "filledNote": { "type": "string", "maxLength": 600 },
+        "placementId": { "type": "string", "maxLength": 128 },
+        "archived": { "type": "boolean" },
+        "archivedAt": { "type": "string", "format": "date-time" },
+        "featured": { "type": "boolean" },
+        "imageKey": { "type": "string", "maxLength": 80 },
+        "jobImageUrl": { "type": "string", "maxLength": 600 },
+        "summary": { "type": "string", "maxLength": 5000 },
+        "roleOverview": { "type": "string", "maxLength": 5000 },
+        "responsibilities": { "type": "array", "description": "Up to 40 responsibility bullet strings." },
+        "requirements": { "type": "array", "description": "Up to 40 requirement bullet strings." },
+        "requiredQualifications": { "type": "array", "description": "Up to 40 qualification bullet strings." },
+        "requiredExperience": { "type": "array", "description": "Up to 40 experience bullet strings." },
+        "preferredQualifications": { "type": "array", "description": "Up to 40 preferred qualification strings." },
+        "competenciesExpected": { "type": "array", "description": "Up to 40 competency bullet strings." },
+        "sample": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "title",
+        "company",
+        "companyName",
+        "industry",
+        "location",
+        "region",
+        "type",
+        "workMode",
+        "salaryMin",
+        "salaryMax",
+        "salaryUnit",
+        "salaryLabel",
+        "postedDate",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Application": {
+      "title": "Application",
+      "description": "Confidential candidate job application or general job-seeker registration containing PII.",
+      "type": "object",
+      "properties": {
+        "referenceNumber": { "type": "string", "minLength": 1, "maxLength": 40, "pattern": "^[A-Z0-9\\-]+$" },
+        "type": { "type": "string", "enum": ["jobApplication", "generalSeeker"] },
+        "status": { "type": "string", "enum": ["New", "Reviewing", "Matched", "Forwarded", "Rejected", "Placed", "Archived"] },
+        "read": { "type": "boolean" },
+        "jobId": { "type": "string", "maxLength": 128 },
+        "positionApplyingFor": { "type": "string", "maxLength": 200 },
+        "companyName": { "type": "string", "maxLength": 200 },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "employeeId": { "type": "string", "maxLength": 80 },
+        "applicationDate": { "type": "string", "maxLength": 40 },
+        "email": { "type": "string", "format": "email", "minLength": 5, "maxLength": 200 },
+        "phone": { "type": "string", "minLength": 5, "maxLength": 40 },
+        "location": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "preferredLocation": { "type": "string", "maxLength": 200 },
+        "employmentSituations": { "type": "array", "description": "Up to 20 employment status selections." },
+        "gender": { "type": "string", "maxLength": 80 },
+        "veteranStatus": { "type": "string", "maxLength": 120 },
+        "ethnicity": { "type": "string", "maxLength": 120 },
+        "compliance": { "type": "object", "description": "Option-only eligibility disclosures Q11 through Q18 for listed-job applications." },
+        "targetRoles": { "type": "array", "description": "Up to 40 selected target role titles." },
+        "otherRoles": { "type": "string", "maxLength": 1000 },
+        "yearsExperience": { "type": "string", "maxLength": 80 },
+        "currentEmployerTitle": { "type": "string", "maxLength": 240 },
+        "skills": { "type": "array", "description": "Up to 40 skill tags." },
+        "expectedSalary": { "type": "string", "maxLength": 120 },
+        "earliestStartDate": { "type": "string", "maxLength": 40 },
+        "linkedInUrl": { "type": "string", "maxLength": 400 },
+        "coverNote": { "type": "string", "maxLength": 5000 },
+        "currentStatus": { "type": "string", "maxLength": 80 },
+        "primaryTargetRole": { "type": "string", "maxLength": 180 },
+        "altTargetRoles": { "type": "array", "description": "Up to 3 alternative target titles." },
+        "industries": { "type": "array", "description": "Up to 20 selected industries." },
+        "industryOther": { "type": "string", "maxLength": 160 },
+        "seniorityLevel": { "type": "string", "maxLength": 80 },
+        "department": { "type": "string", "maxLength": 80 },
+        "employmentTypesWanted": { "type": "array", "description": "Up to 10 wanted employment types." },
+        "workArrangement": { "type": "string", "maxLength": 60 },
+        "preferredLocations": { "type": "array", "description": "Up to 25 preferred locations." },
+        "openToRelocation": { "type": "string", "enum": ["Yes", "No", ""] },
+        "salaryMin": { "type": "string", "maxLength": 40 },
+        "salaryMax": { "type": "string", "maxLength": 40 },
+        "salaryCurrency": { "type": "string", "maxLength": 12 },
+        "salaryFlexible": { "type": "boolean" },
+        "availability": { "type": "string", "maxLength": 60 },
+        "avoidRoles": { "type": "string", "maxLength": 1000 },
+        "educationLevel": { "type": "string", "maxLength": 120 },
+        "certifications": { "type": "string", "maxLength": 600 },
+        "idealRoleSummary": { "type": "string", "maxLength": 2500 },
+        "workAuthorized": { "type": "string", "enum": ["Yes", "No", "Prefer to discuss", ""] },
+        "needsVisaSponsorship": { "type": "string", "enum": ["Yes", "No", "Prefer to discuss", ""] },
+        "hearAboutUs": { "type": "string", "maxLength": 120 },
+        "matchedJobId": { "type": "string", "maxLength": 128 },
+        "matchedJobTitle": { "type": "string", "maxLength": 200 },
+        "resumeUrl": { "type": "string", "maxLength": 1200 },
+        "resumeFileName": { "type": "string", "maxLength": 260 },
+        "resumeContentType": { "type": "string", "maxLength": 160 },
+        "resumeSizeBytes": { "type": "number" },
+        "resumeStoragePath": { "type": "string", "maxLength": 400 },
+        "signature": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "consentConfirmed": { "type": "boolean" },
+        "adminNotes": { "type": "string", "maxLength": 4000 },
+        "website": { "type": "string", "maxLength": 0 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "referenceNumber",
+        "type",
+        "status",
+        "read",
+        "fullName",
+        "email",
+        "phone",
+        "location",
+        "signature",
+        "consentConfirmed",
+        "createdAt"
+      ]
+    },
+    "Message": {
+      "title": "Message",
+      "description": "General contact inquiry or employer hiring brief containing sender PII.",
+      "type": "object",
+      "properties": {
+        "type": { "type": "string", "enum": ["contact", "employerHiring"] },
+        "read": { "type": "boolean" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "email": { "type": "string", "format": "email", "minLength": 5, "maxLength": 200 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "company": { "type": "string", "maxLength": 200 },
+        "topic": { "type": "string", "maxLength": 120 },
+        "roleTitle": { "type": "string", "maxLength": 200 },
+        "engagementModel": { "type": "string", "maxLength": 120 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 5000 },
+        "adminNotes": { "type": "string", "maxLength": 4000 },
+        "website": { "type": "string", "maxLength": 0 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["type", "read", "name", "email", "body", "createdAt"]
+    },
+    "Placement": {
+      "title": "Placement",
+      "description": "Confirmed executive placement displayed on the public activity ticker.",
+      "type": "object",
+      "properties": {
+        "role": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "company": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "location": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "placedDate": { "type": "string", "minLength": 4, "maxLength": 40 },
+        "testimonial": { "type": "string", "maxLength": 1200 },
+        "jobId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["role", "company", "location", "placedDate", "createdAt"]
+    },
+    "SiteImage": {
+      "title": "SiteImage",
+      "description": "Website photography managed from the admin dashboard (uploaded to Storage or verified web URL).",
+      "type": "object",
+      "properties": {
+        "url": { "type": "string", "minLength": 1, "maxLength": 1200 },
+        "source": { "type": "string", "enum": ["upload", "link"] },
+        "category": {
+          "type": "string",
+          "enum": [
+            "hero",
+            "interviews",
+            "handshakes",
+            "offices",
+            "skylines",
+            "networking",
+            "onboarding",
+            "team",
+            "portraits",
+            "gallery",
+            "blog",
+            "jobs"
+          ]
+        },
+        "altText": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "placement": { "type": "string", "maxLength": 120 },
+        "active": { "type": "boolean" },
+        "sortOrder": { "type": "number" },
+        "storagePath": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["url", "source", "category", "altText", "active", "sortOrder", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable admin audit log recording who changed what and when.",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorEmail": { "type": "string", "format": "email", "maxLength": 200 },
+        "action": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "entityType": {
+          "type": "string",
+          "enum": ["job", "placement", "siteImage", "application", "message", "siteContent"]
+        },
+        "entityId": { "type": "string", "maxLength": 128 },
+        "entityLabel": { "type": "string", "maxLength": 240 },
+        "details": { "type": "string", "maxLength": 600 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "actorEmail", "action", "entityType", "entityId", "entityLabel", "createdAt"]
+    },
+    "SiteContent": {
+      "title": "SiteContent",
+      "description": "Editable marketing copy, stats, FAQs, target roles, and curated review controls.",
+      "type": "object",
+      "properties": {
+        "heroEyebrow": { "type": "string", "maxLength": 200 },
+        "heroHeadlineTop": { "type": "string", "maxLength": 160 },
+        "heroHeadlineMid": { "type": "string", "maxLength": 160 },
+        "heroHeadlineBottom": { "type": "string", "maxLength": 160 },
+        "heroTagline": { "type": "string", "maxLength": 600 },
+        "contactPhone": { "type": "string", "maxLength": 60 },
+        "contactAddressLine1": { "type": "string", "maxLength": 200 },
+        "contactAddressLine2": { "type": "string", "maxLength": 200 },
+        "internationalCountries": { "type": "string", "maxLength": 400 },
+        "stats": { "type": "array", "description": "Up to 10 homepage stat items." },
+        "targetRoles": { "type": "array", "description": "Up to 50 candidate target role labels." },
+        "faqs": { "type": "array", "description": "Up to 50 FAQ items." },
+        "customReviews": { "type": "array", "description": "Up to 100 admin-published reviews." },
+        "removedReviewIds": { "type": "array", "description": "Up to 200 hidden built-in review IDs." },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "heroEyebrow",
+        "heroHeadlineTop",
+        "heroHeadlineMid",
+        "heroHeadlineBottom",
+        "heroTagline",
+        "contactPhone",
+        "contactAddressLine1",
+        "contactAddressLine2",
+        "internationalCountries",
+        "stats",
+        "targetRoles",
+        "faqs",
+        "customReviews",
+        "removedReviewIds",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/Admin" },
+      "description": "Authorized admin partner UID records (read-own only, console/Admin-SDK managed)."
+    },
+    "/jobs/{jobId}": {
+      "schema": { "$ref": "#/entities/Job" },
+      "description": "Publicly readable job mandates; create, update, and delete restricted to verified admins."
+    },
+    "/applications/{applicationId}": {
+      "schema": { "$ref": "#/entities/Application" },
+      "description": "Public create-only candidate submissions with strict validation and PII isolation; read/update/delete restricted to verified admins."
+    },
+    "/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/Message" },
+      "description": "Public create-only contact inquiries and employer hiring briefs with PII isolation; read/update/delete restricted to verified admins."
+    },
+    "/placements/{placementId}": {
+      "schema": { "$ref": "#/entities/Placement" },
+      "description": "Publicly readable confirmed placements; writes restricted to verified admins."
+    },
+    "/siteContent/{docId}": {
+      "schema": { "$ref": "#/entities/SiteContent" },
+      "description": "Publicly readable editable site configuration (main document); writes restricted to verified admins."
+    },
+    "/siteImages/{imageId}": {
+      "schema": { "$ref": "#/entities/SiteImage" },
+      "description": "Publicly readable website imagery managed from the admin dashboard; writes restricted to verified admins."
+    },
+    "/auditLog/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Admin-only immutable activity log; create/read restricted to verified admins, updates/deletes denied."
+    }
+  }
+}

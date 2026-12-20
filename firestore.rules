@@ -1,0 +1,547 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Default deny catch-all (safety net first)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Global Hardened Primitives
+    // -------------------------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() > 0
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isVerifiedEmail() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    // Bootstrapped admin email (requires verified email claim to block spoofing)
+    // plus UID documents inside /admins/{uid} managed via Console/Admin SDK.
+    function isBootstrappedAdmin() {
+      return isVerifiedEmail()
+        && request.auth.token.email == 'eronmuski12@gmail.com';
+    }
+
+    function isAdminsDocAdmin() {
+      return isVerifiedEmail()
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || isAdminsDocAdmin();
+    }
+
+    function isStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptStr(data, key, maxLen) {
+      return !(key in data) || data[key] == null || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isValidEmail(val) {
+      return isStr(val, 5, 200) && val.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$');
+    }
+
+    function isOptStringList(data, key, maxItems) {
+      return !(key in data)
+        || (data[key] is list
+          && data[key].size() <= maxItems
+          && (data[key].size() == 0 || data[key][0] is string));
+    }
+
+    function isOptMapList(data, key, maxItems) {
+      return !(key in data)
+        || (data[key] is list
+          && data[key].size() <= maxItems
+          && (data[key].size() == 0 || data[key][0] is map));
+    }
+
+    function isHoneypotEmpty(data) {
+      return !('website' in data) || data.website == '';
+    }
+
+    // -------------------------------------------------------------------------
+    // Entity Validation Blueprints (called on BOTH create and update)
+    // -------------------------------------------------------------------------
+    function isValidJob(data) {
+      return data.keys().hasAll([
+          'title', 'company', 'companyName', 'industry', 'location', 'region',
+          'type', 'workMode', 'salaryMin', 'salaryMax', 'salaryUnit',
+          'salaryLabel', 'postedDate', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'company', 'companyName', 'companyOverview', 'companyLogoUrl',
+          'industry', 'location', 'region', 'type', 'employmentType', 'workMode',
+          'salaryMin', 'salaryMax', 'salaryUnit', 'salaryNote', 'salaryLabel',
+          'postedDate', 'applicationDeadline', 'urgency', 'status',
+          'filledAt', 'filledNote', 'placementId', 'archived', 'archivedAt',
+          'featured', 'imageKey', 'jobImageUrl', 'summary', 'roleOverview',
+          'responsibilities', 'requirements', 'requiredQualifications',
+          'requiredExperience', 'preferredQualifications', 'competenciesExpected',
+          'sample', 'createdAt', 'updatedAt'
+        ])
+        && isStr(data.title, 1, 200)
+        && isStr(data.company, 1, 200)
+        && isStr(data.companyName, 1, 200)
+        && isOptStr(data, 'companyOverview', 3000)
+        && isOptStr(data, 'companyLogoUrl', 600)
+        && data.industry in [
+          'Financial Services',
+          'Technology',
+          'Healthcare & Life Sciences',
+          'Legal & Compliance',
+          'Architecture & Engineering',
+          'Consumer & Retail',
+          'Private Equity'
+        ]
+        && isStr(data.location, 1, 200)
+        && data.region in ['US', 'International']
+        && data.type in ['Executive Search', 'Permanent', 'Contract', 'Advisory']
+        && isOptStr(data, 'employmentType', 100)
+        && data.workMode in ['On-site', 'Hybrid', 'Remote']
+        && data.salaryMin is number && data.salaryMin >= 0 && data.salaryMin <= 50000000
+        && data.salaryMax is number && data.salaryMax >= 0 && data.salaryMax <= 50000000
+        && data.salaryUnit in ['year', 'hour']
+        && isOptStr(data, 'salaryNote', 300)
+        && isStr(data.salaryLabel, 1, 160)
+        && isStr(data.postedDate, 4, 40)
+        && isOptStr(data, 'applicationDeadline', 40)
+        && (!('urgency' in data) || data.urgency in ['Standard', 'Urgent', 'Critical'])
+        && data.status in ['open', 'filled', 'on_hold', 'closed']
+        && (!('filledAt' in data) || data.filledAt == null || data.filledAt is timestamp)
+        && isOptStr(data, 'filledNote', 600)
+        && isOptStr(data, 'placementId', 128)
+        && (!('archived' in data) || data.archived is bool)
+        && (!('archivedAt' in data) || data.archivedAt == null || data.archivedAt is timestamp)
+        && (!('featured' in data) || data.featured is bool)
+        && isOptStr(data, 'imageKey', 80)
+        && isOptStr(data, 'jobImageUrl', 600)
+        && isOptStr(data, 'summary', 5000)
+        && isOptStr(data, 'roleOverview', 5000)
+        && isOptStringList(data, 'responsibilities', 40)
+        && isOptStringList(data, 'requirements', 40)
+        && isOptStringList(data, 'requiredQualifications', 40)
+        && isOptStringList(data, 'requiredExperience', 40)
+        && isOptStringList(data, 'preferredQualifications', 40)
+        && isOptStringList(data, 'competenciesExpected', 40)
+        && (!('sample' in data) || data.sample is bool)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidComplianceEntry(entry) {
+      return entry is map
+        && entry.keys().hasAll(['answer'])
+        && entry.keys().hasOnly(['answer'])
+        && entry.answer in ['Yes', 'No'];
+    }
+
+    function isValidComplianceMap(comp) {
+      return comp is map
+        && comp.keys().hasAll([
+          'i9Ack', 'unrestrictedWorkRight', 'requiresSponsorship',
+          'govEmployeeLast5Years', 'relativeGovEmployee',
+          'immediateFamilyGovEmployee', 'noPostGovRestrictions', 'federalDebarred'
+        ])
+        && comp.keys().hasOnly([
+          'i9Ack', 'unrestrictedWorkRight', 'requiresSponsorship',
+          'govEmployeeLast5Years', 'relativeGovEmployee',
+          'immediateFamilyGovEmployee', 'noPostGovRestrictions', 'federalDebarred'
+        ])
+        && isValidComplianceEntry(comp.i9Ack)
+        && isValidComplianceEntry(comp.unrestrictedWorkRight)
+        && isValidComplianceEntry(comp.requiresSponsorship)
+        && isValidComplianceEntry(comp.govEmployeeLast5Years)
+        && isValidComplianceEntry(comp.relativeGovEmployee)
+        && isValidComplianceEntry(comp.immediateFamilyGovEmployee)
+        && isValidComplianceEntry(comp.noPostGovRestrictions)
+        && isValidComplianceEntry(comp.federalDebarred);
+    }
+
+    function isValidApplication(data) {
+      return data.keys().hasAll([
+          'referenceNumber', 'type', 'status', 'read', 'fullName',
+          'email', 'phone', 'location', 'signature',
+          'consentConfirmed', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'referenceNumber', 'type', 'status', 'read', 'jobId',
+          'positionApplyingFor', 'companyName', 'fullName', 'employeeId',
+          'applicationDate', 'email', 'phone', 'location', 'preferredLocation',
+          'employmentSituations', 'gender', 'veteranStatus', 'ethnicity',
+          'compliance', 'targetRoles', 'otherRoles', 'yearsExperience',
+          'currentEmployerTitle', 'skills', 'expectedSalary', 'earliestStartDate',
+          'linkedInUrl', 'coverNote',
+          'currentStatus', 'primaryTargetRole', 'altTargetRoles', 'industries',
+          'industryOther', 'seniorityLevel', 'department', 'employmentTypesWanted',
+          'workArrangement', 'preferredLocations', 'openToRelocation',
+          'salaryMin', 'salaryMax', 'salaryCurrency', 'salaryFlexible',
+          'availability', 'avoidRoles', 'educationLevel', 'certifications',
+          'idealRoleSummary', 'workAuthorized', 'needsVisaSponsorship',
+          'hearAboutUs', 'matchedJobId', 'matchedJobTitle',
+          'resumeUrl', 'resumeFileName', 'resumeContentType', 'resumeSizeBytes',
+          'resumeStoragePath', 'signature', 'consentConfirmed', 'adminNotes',
+          'website', 'createdAt', 'updatedAt'
+        ])
+        && isHoneypotEmpty(data)
+        && isStr(data.referenceNumber, 1, 40)
+        && data.referenceNumber.matches('^[A-Z0-9\\-]+$')
+        && data.type in ['jobApplication', 'generalSeeker']
+        && data.status in ['New', 'Reviewing', 'Matched', 'Forwarded', 'Rejected', 'Placed', 'Archived']
+        && data.read is bool
+        && isOptStr(data, 'jobId', 128)
+        && isOptStr(data, 'positionApplyingFor', 200)
+        && isOptStr(data, 'companyName', 200)
+        && isStr(data.fullName, 2, 160)
+        && isOptStr(data, 'employeeId', 80)
+        && isOptStr(data, 'applicationDate', 40)
+        && isValidEmail(data.email)
+        && isStr(data.phone, 5, 40)
+        && isStr(data.location, 1, 160)
+        && isOptStr(data, 'preferredLocation', 200)
+        && isOptStringList(data, 'employmentSituations', 20)
+        && isOptStr(data, 'gender', 80)
+        && isOptStr(data, 'veteranStatus', 120)
+        && isOptStr(data, 'ethnicity', 120)
+        && (
+          (data.type == 'jobApplication' && 'compliance' in data && isValidComplianceMap(data.compliance))
+          || (data.type == 'generalSeeker' && (!('compliance' in data) || isValidComplianceMap(data.compliance)))
+        )
+        && isOptStringList(data, 'targetRoles', 40)
+        && isOptStr(data, 'otherRoles', 1000)
+        && isOptStr(data, 'yearsExperience', 80)
+        && isOptStr(data, 'currentEmployerTitle', 240)
+        && isOptStringList(data, 'skills', 40)
+        && isOptStr(data, 'expectedSalary', 120)
+        && isOptStr(data, 'earliestStartDate', 40)
+        && isOptStr(data, 'linkedInUrl', 400)
+        && isOptStr(data, 'coverNote', 5000)
+        && isOptStr(data, 'currentStatus', 80)
+        && isOptStr(data, 'primaryTargetRole', 180)
+        && isOptStringList(data, 'altTargetRoles', 3)
+        && isOptStringList(data, 'industries', 20)
+        && isOptStr(data, 'industryOther', 160)
+        && isOptStr(data, 'seniorityLevel', 80)
+        && isOptStr(data, 'department', 80)
+        && isOptStringList(data, 'employmentTypesWanted', 10)
+        && isOptStr(data, 'workArrangement', 60)
+        && isOptStringList(data, 'preferredLocations', 25)
+        && (!('openToRelocation' in data) || data.openToRelocation in ['Yes', 'No', ''])
+        && isOptStr(data, 'salaryMin', 40)
+        && isOptStr(data, 'salaryMax', 40)
+        && isOptStr(data, 'salaryCurrency', 12)
+        && (!('salaryFlexible' in data) || data.salaryFlexible is bool)
+        && isOptStr(data, 'availability', 60)
+        && isOptStr(data, 'avoidRoles', 1000)
+        && isOptStr(data, 'educationLevel', 120)
+        && isOptStr(data, 'certifications', 600)
+        && isOptStr(data, 'idealRoleSummary', 2500)
+        && (!('workAuthorized' in data) || data.workAuthorized in ['Yes', 'No', 'Prefer to discuss', ''])
+        && (!('needsVisaSponsorship' in data) || data.needsVisaSponsorship in ['Yes', 'No', 'Prefer to discuss', ''])
+        && isOptStr(data, 'hearAboutUs', 120)
+        && isOptStr(data, 'matchedJobId', 128)
+        && isOptStr(data, 'matchedJobTitle', 200)
+        && isOptStr(data, 'resumeUrl', 1200)
+        && isOptStr(data, 'resumeFileName', 260)
+        && isOptStr(data, 'resumeContentType', 160)
+        && (!('resumeSizeBytes' in data) || (data.resumeSizeBytes is number && data.resumeSizeBytes >= 0 && data.resumeSizeBytes <= 10485760))
+        && isOptStr(data, 'resumeStoragePath', 400)
+        && isStr(data.signature, 2, 160)
+        && data.consentConfirmed == true
+        && isOptStr(data, 'adminNotes', 4000)
+        && data.createdAt is timestamp
+        && (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidMessage(data) {
+      return data.keys().hasAll(['type', 'read', 'name', 'email', 'body', 'createdAt'])
+        && data.keys().hasOnly([
+          'type', 'read', 'name', 'email', 'phone', 'company',
+          'topic', 'roleTitle', 'engagementModel', 'body',
+          'adminNotes', 'website', 'createdAt', 'updatedAt'
+        ])
+        && isHoneypotEmpty(data)
+        && data.type in ['contact', 'employerHiring']
+        && data.read is bool
+        && isStr(data.name, 2, 160)
+        && isValidEmail(data.email)
+        && isOptStr(data, 'phone', 40)
+        && isOptStr(data, 'company', 200)
+        && isOptStr(data, 'topic', 120)
+        && isOptStr(data, 'roleTitle', 200)
+        && isOptStr(data, 'engagementModel', 120)
+        && isStr(data.body, 1, 5000)
+        && isOptStr(data, 'adminNotes', 4000)
+        && data.createdAt is timestamp
+        && (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidPlacement(data) {
+      return data.keys().hasAll(['role', 'company', 'location', 'placedDate', 'createdAt'])
+        && data.keys().hasOnly(['role', 'company', 'location', 'placedDate', 'testimonial', 'jobId', 'createdAt'])
+        && isStr(data.role, 1, 200)
+        && isStr(data.company, 1, 200)
+        && isStr(data.location, 1, 160)
+        && isStr(data.placedDate, 4, 40)
+        && isOptStr(data, 'testimonial', 1200)
+        && isOptStr(data, 'jobId', 128)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSiteImage(data) {
+      return data.keys().hasAll(['url', 'source', 'category', 'altText', 'active', 'sortOrder', 'createdAt'])
+        && data.keys().hasOnly([
+          'url', 'source', 'category', 'altText', 'placement',
+          'active', 'sortOrder', 'storagePath', 'createdAt', 'updatedAt'
+        ])
+        && isStr(data.url, 1, 1200)
+        && (data.url.matches('^https?://.+') || data.url.matches('^/[^/].*'))
+        && data.source in ['upload', 'link']
+        && data.category in [
+          'hero', 'interviews', 'handshakes', 'offices', 'skylines',
+          'networking', 'onboarding', 'team', 'portraits', 'gallery',
+          'blog', 'jobs'
+        ]
+        && isStr(data.altText, 1, 300)
+        && isOptStr(data, 'placement', 120)
+        && data.active is bool
+        && data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 100000
+        && isOptStr(data, 'storagePath', 400)
+        && data.createdAt is timestamp
+        && (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll([
+          'actorUid', 'actorEmail', 'action', 'entityType',
+          'entityId', 'entityLabel', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'actorUid', 'actorEmail', 'action', 'entityType',
+          'entityId', 'entityLabel', 'details', 'createdAt'
+        ])
+        && isStr(data.actorUid, 1, 128)
+        && isValidEmail(data.actorEmail)
+        && isStr(data.action, 1, 120)
+        && data.entityType in ['job', 'placement', 'siteImage', 'application', 'message', 'siteContent']
+        && isStr(data.entityId, 0, 128)
+        && isStr(data.entityLabel, 0, 240)
+        && isOptStr(data, 'details', 600)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSiteContent(data) {
+      return data.keys().hasAll([
+          'heroEyebrow', 'heroHeadlineTop', 'heroHeadlineMid', 'heroHeadlineBottom',
+          'heroTagline', 'contactPhone', 'contactAddressLine1', 'contactAddressLine2',
+          'internationalCountries', 'stats', 'targetRoles', 'faqs',
+          'customReviews', 'removedReviewIds', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'heroEyebrow', 'heroHeadlineTop', 'heroHeadlineMid', 'heroHeadlineBottom',
+          'heroTagline', 'contactPhone', 'contactAddressLine1', 'contactAddressLine2',
+          'internationalCountries', 'stats', 'targetRoles', 'faqs',
+          'customReviews', 'removedReviewIds', 'updatedAt'
+        ])
+        && isStr(data.heroEyebrow, 0, 200)
+        && isStr(data.heroHeadlineTop, 0, 160)
+        && isStr(data.heroHeadlineMid, 0, 160)
+        && isStr(data.heroHeadlineBottom, 0, 160)
+        && isStr(data.heroTagline, 0, 600)
+        && isStr(data.contactPhone, 0, 60)
+        && isStr(data.contactAddressLine1, 0, 200)
+        && isStr(data.contactAddressLine2, 0, 200)
+        && isStr(data.internationalCountries, 0, 400)
+        && isOptMapList(data, 'stats', 10)
+        && isOptStringList(data, 'targetRoles', 50)
+        && isOptMapList(data, 'faqs', 50)
+        && isOptMapList(data, 'customReviews', 100)
+        && isOptStringList(data, 'removedReviewIds', 200)
+        && data.updatedAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection Match Blocks (Evaluation order: Auth -> Static -> Relational)
+    // -------------------------------------------------------------------------
+
+    // Admin UID registry (Console / Admin SDK managed only)
+    match /admins/{adminUid} {
+      allow get: if isSignedIn() && isValidId(adminUid) && request.auth.uid == adminUid;
+      allow list: if false;
+      allow create, update, delete: if false;
+    }
+
+    // Public job mandates: public read, verified admin write only
+    match /jobs/{jobId} {
+      allow get: if isValidId(jobId);
+      allow list: if true;
+      allow create: if isVerifiedEmail()
+        && isValidId(jobId)
+        && isValidJob(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isVerifiedEmail()
+        && isValidId(jobId)
+        && isValidJob(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'company', 'companyName', 'companyOverview', 'companyLogoUrl',
+          'industry', 'location', 'region', 'type', 'employmentType', 'workMode',
+          'salaryMin', 'salaryMax', 'salaryUnit', 'salaryNote', 'salaryLabel',
+          'postedDate', 'applicationDeadline', 'urgency', 'status',
+          'filledAt', 'filledNote', 'placementId', 'archived', 'archivedAt',
+          'featured', 'imageKey', 'jobImageUrl', 'summary', 'roleOverview',
+          'responsibilities', 'requirements', 'requiredQualifications',
+          'requiredExperience', 'preferredQualifications', 'competenciesExpected',
+          'sample', 'updatedAt'
+        ])
+        && isAdmin();
+      allow delete: if isVerifiedEmail() && isValidId(jobId) && isAdmin();
+    }
+
+    // Recent placements shown in public activity ticker
+    match /placements/{placementId} {
+      allow get: if isValidId(placementId);
+      allow list: if true;
+      allow create: if isVerifiedEmail()
+        && isValidId(placementId)
+        && isValidPlacement(incoming())
+        && incoming().createdAt == request.time
+        && isAdmin();
+      allow update: if isVerifiedEmail()
+        && isValidId(placementId)
+        && isValidPlacement(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'role', 'company', 'location', 'placedDate', 'testimonial', 'jobId'
+        ])
+        && isAdmin();
+      allow delete: if isVerifiedEmail() && isValidId(placementId) && isAdmin();
+    }
+
+    // Editable public site content
+    match /siteContent/{docId} {
+      allow get: if isValidId(docId);
+      allow list: if true;
+      allow create: if isVerifiedEmail()
+        && isValidId(docId)
+        && isValidSiteContent(incoming())
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isVerifiedEmail()
+        && isValidId(docId)
+        && isValidSiteContent(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'heroEyebrow', 'heroHeadlineTop', 'heroHeadlineMid', 'heroHeadlineBottom',
+          'heroTagline', 'contactPhone', 'contactAddressLine1', 'contactAddressLine2',
+          'internationalCountries', 'stats', 'targetRoles', 'faqs',
+          'customReviews', 'removedReviewIds', 'updatedAt'
+        ])
+        && isAdmin();
+      allow delete: if isVerifiedEmail() && isValidId(docId) && isAdmin();
+    }
+
+    // Confidential candidate applications (PII isolated): public create-only, admin read/update/delete
+    match /applications/{applicationId} {
+      allow create: if isValidId(applicationId)
+        && isValidApplication(incoming())
+        && incoming().status == 'New'
+        && incoming().read == false
+        && !('adminNotes' in incoming())
+        && !('updatedAt' in incoming())
+        && incoming().createdAt == request.time;
+      allow get: if isVerifiedEmail() && isValidId(applicationId) && isAdmin();
+      allow list: if isVerifiedEmail() && isAdmin();
+      allow update: if isVerifiedEmail()
+        && isValidId(applicationId)
+        && isValidApplication(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'read', 'adminNotes', 'matchedJobId', 'matchedJobTitle', 'updatedAt'
+        ])
+        && isAdmin();
+      allow delete: if isVerifiedEmail() && isValidId(applicationId) && isAdmin();
+    }
+
+    // Contact messages & employer hiring briefs (PII isolated): public create-only, admin read/update/delete
+    match /messages/{messageId} {
+      allow create: if isValidId(messageId)
+        && isValidMessage(incoming())
+        && incoming().read == false
+        && !('adminNotes' in incoming())
+        && !('updatedAt' in incoming())
+        && incoming().createdAt == request.time;
+      allow get: if isVerifiedEmail() && isValidId(messageId) && isAdmin();
+      allow list: if isVerifiedEmail() && isAdmin();
+      allow update: if isVerifiedEmail()
+        && isValidId(messageId)
+        && isValidMessage(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'read', 'adminNotes', 'updatedAt'
+        ])
+        && isAdmin();
+      allow delete: if isVerifiedEmail() && isValidId(messageId) && isAdmin();
+    }
+
+    // Managed website imagery: public read, verified admin write/delete only
+    match /siteImages/{imageId} {
+      allow get: if isValidId(imageId);
+      allow list: if true;
+      allow create: if isVerifiedEmail()
+        && isValidId(imageId)
+        && isValidSiteImage(incoming())
+        && incoming().createdAt == request.time
+        && isAdmin();
+      allow update: if isVerifiedEmail()
+        && isValidId(imageId)
+        && isValidSiteImage(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'url', 'source', 'category', 'altText', 'placement',
+          'active', 'sortOrder', 'storagePath', 'updatedAt'
+        ])
+        && isAdmin();
+      allow delete: if isVerifiedEmail() && isValidId(imageId) && isAdmin();
+    }
+
+    // Immutable admin activity log: admin-only read & create, no updates or deletes
+    match /auditLog/{logId} {
+      allow get: if isVerifiedEmail() && isValidId(logId) && isAdmin();
+      allow list: if isVerifiedEmail() && isAdmin();
+      allow create: if isVerifiedEmail()
+        && isValidId(logId)
+        && isValidAuditLog(incoming())
+        && incoming().actorUid == request.auth.uid
+        && incoming().actorEmail == request.auth.token.email
+        && incoming().createdAt == request.time
+        && isAdmin();
+      allow update, delete: if false;
+    }
+  }
+}

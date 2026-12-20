@@ -1,0 +1,112 @@
+:root {
+  /* Crisp modern executive search palette inspired by sleek obsidian + crimson + teal */
+  --bg: #f6f8f9;
+  --bg-alt: #ebf0f3;
+  --surface: #ffffff;
+  --surface-elevated: #ffffff;
+  --navy: #0d141c;
+  --navy-soft: #162230;
+  --text: #121a24;
+  --text-muted: #4b5868;
+  --text-on-dark: #ffffff;
+  --text-on-dark-muted: rgba(255, 255, 255, 0.84);
+  --accent: #0b7388;
+  --accent-bright: #19a0b4;
+  --accent-hover: #085869;
+  --accent-soft: #e6f4f6;
+  --cta-crimson: #b91432;
+  --cta-crimson-hover: #961029;
+  --cta-ice: #e8f3f4;
+  --cta-ice-hover: #d8ebed;
+  --cta-ice-text: #0d141c;
+  --cta-bg: #0b7388;
+  --cta-text: #ffffff;
+  --cta-hover: #085869;
+  --border: rgba(13, 20, 28, 0.11);
+  --border-strong: rgba(13, 20, 28, 0.22);
+  --header-bg: rgba(255, 255, 255, 0.96);
+  --header-overlay-text: #ffffff;
+  --footer-bg: #0b1118;
+  --footer-text: #f3f6f8;
+  --footer-muted: #b8c4d0;
+  --danger: #b4232d;
+  --success: #16653d;
+  --photo-scrim-hero: linear-gradient(92deg, rgba(9, 13, 18, 0.96) 0%, rgba(9, 13, 18, 0.86) 36%, rgba(9, 13, 18, 0.42) 64%, rgba(9, 13, 18, 0.14) 100%), linear-gradient(180deg, rgba(9, 13, 18, 0.56) 0%, rgba(9, 13, 18, 0.08) 38%, rgba(9, 13, 18, 0.72) 100%);
+  --photo-scrim-strong: linear-gradient(92deg, rgba(9, 13, 18, 0.88) 0%, rgba(9, 13, 18, 0.6) 54%, rgba(9, 13, 18, 0.34) 100%), linear-gradient(180deg, rgba(9, 13, 18, 0.48) 0%, rgba(9, 13, 18, 0.12) 40%, rgba(9, 13, 18, 0.82) 100%);
+  --photo-scrim-card: linear-gradient(180deg, rgba(9, 13, 18, 0.06) 0%, rgba(9, 13, 18, 0.36) 55%, rgba(9, 13, 18, 0.88) 100%);
+  --photo-filter: contrast(1.03) saturate(0.98);
+  --shadow-sm: 0 4px 16px rgba(13, 20, 28, 0.06);
+  --shadow-md: 0 14px 36px rgba(13, 20, 28, 0.1);
+  --shadow-lg: 0 24px 60px rgba(13, 20, 28, 0.18);
+
+  /* Typography */
+  --font-serif: "Playfair Display", Georgia, "Times New Roman", serif;
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+
+  /* Spacing scale */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+  --space-7: 3rem;
+  --space-8: 4.5rem;
+  --space-9: 6rem;
+
+  /* Layout */
+  --container-max: 1280px;
+  --container-wide: 1400px;
+  --header-height: 76px;
+  --header-height-scrolled: 64px;
+
+  /* Radii & Motion */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --duration-fast: 180ms;
+  --duration-med: 320ms;
+  --duration-slow: 600ms;
+}
+
+[data-theme="dark"] {
+  --bg: #0f141a;
+  --bg-alt: #161d26;
+  --surface: #1b242f;
+  --surface-elevated: #222d3a;
+  --navy: #0b1016;
+  --navy-soft: #141c26;
+  --text: #f1f5f8;
+  --text-muted: #b4c0cc;
+  --text-on-dark: #ffffff;
+  --text-on-dark-muted: rgba(255, 255, 255, 0.84);
+  --accent: #22b2c7;
+  --accent-bright: #49cadc;
+  --accent-hover: #49cadc;
+  --accent-soft: rgba(34, 178, 199, 0.16);
+  --cta-crimson: #d31e3f;
+  --cta-crimson-hover: #e23252;
+  --cta-ice: #e8f3f4;
+  --cta-ice-hover: #d8ebed;
+  --cta-ice-text: #0d141c;
+  --cta-bg: #22b2c7;
+  --cta-text: #0b1016;
+  --cta-hover: #49cadc;
+  --border: rgba(241, 245, 248, 0.12);
+  --border-strong: rgba(241, 245, 248, 0.24);
+  --header-bg: rgba(15, 20, 26, 0.94);
+  --header-overlay-text: #ffffff;
+  --footer-bg: #0a0e13;
+  --footer-text: #f1f5f8;
+  --footer-muted: #a9b6c4;
+  --danger: #f08a80;
+  --success: #7ecf9f;
+  --photo-scrim-hero: linear-gradient(92deg, rgba(9, 13, 18, 0.96) 0%, rgba(9, 13, 18, 0.88) 38%, rgba(9, 13, 18, 0.44) 66%, rgba(9, 13, 18, 0.16) 100%), linear-gradient(180deg, rgba(9, 13, 18, 0.56) 0%, rgba(9, 13, 18, 0.1) 40%, rgba(9, 13, 18, 0.78) 100%);
+  --photo-scrim-strong: linear-gradient(92deg, rgba(9, 13, 18, 0.9) 0%, rgba(9, 13, 18, 0.62) 55%, rgba(9, 13, 18, 0.36) 100%), linear-gradient(180deg, rgba(9, 13, 18, 0.54) 0%, rgba(9, 13, 18, 0.14) 42%, rgba(9, 13, 18, 0.86) 100%);
+  --photo-scrim-card: linear-gradient(180deg, rgba(9, 13, 18, 0.1) 0%, rgba(9, 13, 18, 0.4) 55%, rgba(9, 13, 18, 0.9) 100%);
+  --photo-filter: brightness(0.92) contrast(1.04);
+  --shadow-sm: 0 4px 16px rgba(0, 0, 0, 0.3);
+  --shadow-md: 0 14px 36px rgba(0, 0, 0, 0.38);
+  --shadow-lg: 0 24px 60px rgba(0, 0, 0, 0.5);
+}
