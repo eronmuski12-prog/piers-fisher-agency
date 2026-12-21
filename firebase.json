@@ -1,0 +1,27 @@
+{
+  "hosting": {
+    "public": "dist",
+    "cleanUrls": true,
+    "trailingSlash": false,
+    "ignore": [
+      "firebase.json",
+      "**/.*",
+      "**/node_modules/**"
+    ],
+    "redirects": [
+      { "source": "/index.html", "destination": "/", "type": 301 },
+      { "source": "/about.html", "destination": "/about", "type": 301 },
+      { "source": "/services.html", "destination": "/services", "type": 301 },
+      { "source": "/jobs.html", "destination": "/jobs", "type": 301 },
+      { "source": "/employers.html", "destination": "/employers", "type": 301 },
+      { "source": "/candidates.html", "destination": "/candidates", "type": 301 },
+      { "source": "/gallery.html", "destination": "/gallery", "type": 301 },
+      { "source": "/reviews.html", "destination": "/reviews", "type": 301 },
+      { "source": "/blog.html", "destination": "/blog", "type": 301 },
+      { "source": "/blog-post.html", "destination": "/blog-post", "type": 301 },
+      { "source": "/contact.html", "destination": "/contact", "type": 301 },
+      { "source": "/privacy.html", "destination": "/privacy", "type": 301 },
+      { "source": "/admin.html", "destination": "/admin", "type": 301 }
+    ]
+  }
+}

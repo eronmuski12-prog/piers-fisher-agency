@@ -13,6 +13,11 @@ export function getInitialTheme(): ThemeMode {
 
 export function applyTheme(theme: ThemeMode): void {
   document.documentElement.setAttribute("data-theme", theme);
+  document.documentElement.style.colorScheme = theme;
+  const themeMeta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+  if (themeMeta) {
+    themeMeta.setAttribute("content", theme === "dark" ? "#1C1814" : "#FAF7F0");
+  }
   writeStorage(THEME_STORAGE_KEY, theme);
   const buttons = document.querySelectorAll<HTMLButtonElement>("[data-theme-toggle]");
   buttons.forEach((button) => {

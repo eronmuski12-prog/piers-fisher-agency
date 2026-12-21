@@ -192,7 +192,7 @@ export const careerAdviceCards: readonly {
     excerpt:
       "Build a grounded 90-day perspective that demonstrates curiosity, commercial rigor, and boardroom composure.",
     imageKey: "panelMeeting",
-    href: "blog-post.html?slug=preparing-for-board-panel-interviews",
+    href: "/blog-post?slug=preparing-for-board-panel-interviews",
   },
   {
     title: "Benchmarking Your Next Executive Offer",
@@ -201,7 +201,7 @@ export const careerAdviceCards: readonly {
     excerpt:
       "Understand base salary, annual bonus mechanics, sign-on bridges, and realistic equity liquidity across major US markets.",
     imageKey: "deskAnalysis",
-    href: "blog-post.html?slug=us-executive-compensation-report-2027",
+    href: "/blog-post?slug=us-executive-compensation-report-2027",
   },
   {
     title: "Negotiating Transition Timing & Confidentiality",
@@ -210,7 +210,7 @@ export const careerAdviceCards: readonly {
     excerpt:
       "Protect your standing with current leadership and board contacts while discreetly evaluating senior opportunities.",
     imageKey: "resumeReview",
-    href: "blog-post.html?slug=compressing-hiring-cycles-without-lowering-bar",
+    href: "/blog-post?slug=compressing-hiring-cycles-without-lowering-bar",
   },
   {
     title: "Leading With Impact in Your First 90 Days",
@@ -219,6 +219,6 @@ export const careerAdviceCards: readonly {
     excerpt:
       "Turn listening tours and early operational wins into enduring executive sponsorship across complex US organizations.",
     imageKey: "onboarding",
-    href: "blog-post.html?slug=first-ninety-days-healthcare-leadership",
+    href: "/blog-post?slug=first-ninety-days-healthcare-leadership",
   },
 ];

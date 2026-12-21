@@ -182,7 +182,7 @@ export function mountMultiStepApplicationForm(options: MultiStepApplicationOptio
         <h4>${escapeHtml(preselectedJob.title)}</h4>
         <p>${escapeHtml(companyDisplay)} &middot; ${escapeHtml(preselectedJob.location)} &middot; ${escapeHtml(preselectedJob.workMode)}</p>
       </div>
-      <a href="jobs.html" class="link-btn">Change role</a>
+      <a href="/jobs" class="link-btn">Change role</a>
     </div>
   `;
 
@@ -421,7 +421,7 @@ export function mountMultiStepApplicationForm(options: MultiStepApplicationOptio
             <input type="checkbox" name="consentConfirmed" id="${idPrefix}-consent"${draft.consentConfirmed ? " checked" : ""} required />
             <span>
               I confirm the information is accurate and agree to be contacted regarding this
-              application. I have read the <a href="privacy.html" target="_blank" rel="noopener">Privacy Notice</a>.
+              application. I have read the <a href="/privacy" target="_blank" rel="noopener">Privacy Notice</a>.
             </span>
           </label>
 
@@ -592,7 +592,7 @@ export function mountMultiStepApplicationForm(options: MultiStepApplicationOptio
           }
         </div>
         <p class="form-email-note" style="margin-top:1rem;">
-          By submitting, you acknowledge our <a href="privacy.html">Privacy Notice</a>.
+          By submitting, you acknowledge our <a href="/privacy">Privacy Notice</a>.
           Prefer email? Write to <a href="${CONTACT_MAILTO}" aria-label="${CONTACT_EMAIL_ARIA_LABEL}">${CONTACT_EMAIL}</a>.
         </p>
       </form>
@@ -839,8 +839,8 @@ export function mountMultiStepApplicationForm(options: MultiStepApplicationOptio
             </div>
             ${!payload.resumeUrl && !payload.resumeStoragePath ? renderResumeNote() : ""}
             <div style="display:flex;gap:0.75rem;justify-content:center;flex-wrap:wrap;margin-top:1.5rem;">
-              <a href="jobs.html" class="btn btn-primary btn-sm">Browse Open Roles</a>
-              <a href="index.html" class="btn btn-outline btn-sm">Return Home</a>
+              <a href="/jobs" class="btn btn-primary btn-sm">Browse Open Roles</a>
+              <a href="/" class="btn btn-outline btn-sm">Return Home</a>
             </div>
           </div>
         `;

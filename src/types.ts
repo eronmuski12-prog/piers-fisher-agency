@@ -47,21 +47,41 @@ export interface ImageAsset {
   readonly credit?: string;
 }
 
-export type ReviewSource = "Google" | "Trustpilot" | "LinkedIn" | "Direct Survey";
+export type ReviewStatus = "pending" | "approved" | "rejected";
+export type ReviewOrigin = "website" | "collected";
 export type ReviewType = "employer" | "candidate";
+export type ReviewDisplayPref = "full" | "first_initial" | "initials";
 
 export interface Review {
   readonly id: string;
   readonly name: string;
-  readonly role: string;
-  readonly company: string;
-  readonly location: string;
+  readonly displayName: string;
   readonly type: ReviewType;
-  readonly rating: 3 | 4 | 5;
+  readonly jobTitle?: string;
+  readonly role?: string;
+  readonly company?: string;
+  readonly location?: string;
+  readonly rating: 1 | 2 | 3 | 4 | 5;
+  readonly title?: string;
   readonly text: string;
-  readonly source: ReviewSource;
-  readonly date: string;
-  readonly avatarUrl: string;
+  readonly photoUrl?: string;
+  readonly photoStoragePath?: string;
+  readonly status: ReviewStatus;
+  readonly origin: ReviewOrigin;
+  readonly verified: boolean;
+  readonly featured: boolean;
+  readonly edited: boolean;
+  readonly sample?: boolean;
+  readonly date?: string;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+}
+
+export interface ReviewContact {
+  readonly id: string;
+  readonly reviewId: string;
+  readonly email: string;
+  readonly createdAt: number;
 }
 
 export interface ReviewSummary {
@@ -302,7 +322,8 @@ export type AuditEntityType =
   | "siteImage"
   | "application"
   | "message"
-  | "siteContent";
+  | "siteContent"
+  | "review";
 
 export interface AuditLogEntry {
   readonly id: string;
@@ -333,11 +354,14 @@ export interface SiteContentDoc {
   readonly contactAddressLine1: string;
   readonly contactAddressLine2: string;
   readonly internationalCountries: string;
+  readonly foundedYear: string;
+  readonly totalPlacementsCount: number;
+  readonly reviewsOpen: boolean;
   readonly stats: readonly SiteStatItem[];
   readonly targetRoles: readonly string[];
   readonly faqs: readonly FaqItem[];
-  readonly customReviews: readonly Review[];
-  readonly removedReviewIds: readonly string[];
+  readonly customReviews?: readonly Review[];
+  readonly removedReviewIds?: readonly string[];
   readonly updatedAt?: number;
 }
 

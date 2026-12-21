@@ -82,7 +82,7 @@ export function initBlurUpImages(root: ParentNode = document): void {
 }
 
 /**
- * Branded wipe page transition for same-origin .html navigation links.
+ * Branded wipe page transition for same-origin navigation links.
  */
 export function initPageTransitions(): void {
   if (prefersReducedMotion()) {
@@ -124,12 +124,12 @@ export function initPageTransitions(): void {
     ) {
       return;
     }
-    if (!href.includes(".html")) {
-      return;
-    }
 
     const currentUrl = new URL(window.location.href);
     const nextUrl = new URL(href, window.location.href);
+    if (nextUrl.origin !== currentUrl.origin) {
+      return;
+    }
     if (currentUrl.pathname === nextUrl.pathname && currentUrl.search === nextUrl.search) {
       return;
     }

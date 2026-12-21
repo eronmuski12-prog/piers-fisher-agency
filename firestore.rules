@@ -342,10 +342,59 @@ service cloud.firestore {
         && isStr(data.actorUid, 1, 128)
         && isValidEmail(data.actorEmail)
         && isStr(data.action, 1, 120)
-        && data.entityType in ['job', 'placement', 'siteImage', 'application', 'message', 'siteContent']
+        && data.entityType in ['job', 'placement', 'siteImage', 'application', 'message', 'siteContent', 'review']
         && isStr(data.entityId, 0, 128)
         && isStr(data.entityLabel, 0, 240)
         && isOptStr(data, 'details', 600)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidReview(data, isAdminWrite) {
+      return data.keys().hasAll([
+          'name', 'displayName', 'type', 'rating', 'text',
+          'status', 'origin', 'verified', 'featured', 'edited',
+          'sample', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'name', 'displayName', 'type', 'jobTitle', 'role', 'company',
+          'location', 'rating', 'title', 'text', 'photoUrl', 'photoStoragePath',
+          'status', 'origin', 'verified', 'featured', 'edited', 'sample',
+          'date', 'website', 'createdAt', 'updatedAt'
+        ])
+        && isHoneypotEmpty(data)
+        && isStr(data.name, 2, 120)
+        && isStr(data.displayName, 2, 120)
+        && data.type in ['employer', 'candidate']
+        && isOptStr(data, 'jobTitle', 120)
+        && isOptStr(data, 'role', 120)
+        && isOptStr(data, 'company', 120)
+        && isOptStr(data, 'location', 160)
+        && data.rating is int && data.rating >= 1 && data.rating <= 5
+        && isOptStr(data, 'title', 120)
+        && (
+          isAdminWrite
+            ? isStr(data.text, 10, 1500)
+            : isStr(data.text, 50, 1500)
+        )
+        && isOptStr(data, 'photoUrl', 1200)
+        && (!('photoUrl' in data) || data.photoUrl == '' || data.photoUrl.matches('^https?://.+'))
+        && isOptStr(data, 'photoStoragePath', 400)
+        && data.status in ['pending', 'approved', 'rejected']
+        && data.origin in ['website', 'collected']
+        && data.verified is bool
+        && data.featured is bool
+        && data.edited is bool
+        && data.sample is bool
+        && isOptStr(data, 'date', 40)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReviewContact(data, reviewId) {
+      return data.keys().hasAll(['reviewId', 'email', 'createdAt'])
+        && data.keys().hasOnly(['reviewId', 'email', 'createdAt'])
+        && data.reviewId == reviewId
+        && isValidEmail(data.email)
         && data.createdAt is timestamp;
     }
 
@@ -353,14 +402,13 @@ service cloud.firestore {
       return data.keys().hasAll([
           'heroEyebrow', 'heroHeadlineTop', 'heroHeadlineMid', 'heroHeadlineBottom',
           'heroTagline', 'contactPhone', 'contactAddressLine1', 'contactAddressLine2',
-          'internationalCountries', 'stats', 'targetRoles', 'faqs',
-          'customReviews', 'removedReviewIds', 'updatedAt'
+          'internationalCountries', 'stats', 'targetRoles', 'faqs', 'updatedAt'
         ])
         && data.keys().hasOnly([
           'heroEyebrow', 'heroHeadlineTop', 'heroHeadlineMid', 'heroHeadlineBottom',
           'heroTagline', 'contactPhone', 'contactAddressLine1', 'contactAddressLine2',
-          'internationalCountries', 'stats', 'targetRoles', 'faqs',
-          'customReviews', 'removedReviewIds', 'updatedAt'
+          'internationalCountries', 'foundedYear', 'totalPlacementsCount', 'reviewsOpen',
+          'stats', 'targetRoles', 'faqs', 'customReviews', 'removedReviewIds', 'updatedAt'
         ])
         && isStr(data.heroEyebrow, 0, 200)
         && isStr(data.heroHeadlineTop, 0, 160)
@@ -371,6 +419,9 @@ service cloud.firestore {
         && isStr(data.contactAddressLine1, 0, 200)
         && isStr(data.contactAddressLine2, 0, 200)
         && isStr(data.internationalCountries, 0, 400)
+        && isOptStr(data, 'foundedYear', 12)
+        && (!('totalPlacementsCount' in data) || (data.totalPlacementsCount is number && data.totalPlacementsCount >= 0 && data.totalPlacementsCount <= 10000000))
+        && (!('reviewsOpen' in data) || data.reviewsOpen is bool)
         && isOptMapList(data, 'stats', 10)
         && isOptStringList(data, 'targetRoles', 50)
         && isOptMapList(data, 'faqs', 50)
@@ -456,8 +507,8 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'heroEyebrow', 'heroHeadlineTop', 'heroHeadlineMid', 'heroHeadlineBottom',
           'heroTagline', 'contactPhone', 'contactAddressLine1', 'contactAddressLine2',
-          'internationalCountries', 'stats', 'targetRoles', 'faqs',
-          'customReviews', 'removedReviewIds', 'updatedAt'
+          'internationalCountries', 'foundedYear', 'totalPlacementsCount', 'reviewsOpen',
+          'stats', 'targetRoles', 'faqs', 'customReviews', 'removedReviewIds', 'updatedAt'
         ])
         && isAdmin();
       allow delete: if isVerifiedEmail() && isValidId(docId) && isAdmin();
@@ -542,6 +593,60 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && isAdmin();
       allow update, delete: if false;
+    }
+
+    // Client & candidate reviews: public reads ONLY approved non-sample reviews;
+    // public may create pending website reviews without email; admin moderates all.
+    match /reviews/{reviewId} {
+      allow get: if isValidId(reviewId)
+        && (
+          (existing().status == 'approved' && existing().sample == false)
+          || (isVerifiedEmail() && isAdmin())
+        );
+      allow list: if (resource.data.status == 'approved' && resource.data.sample == false)
+        || (isVerifiedEmail() && isAdmin());
+      allow create: if isValidId(reviewId)
+        && (
+          (
+            isValidReview(incoming(), false)
+            && incoming().status == 'pending'
+            && incoming().origin == 'website'
+            && incoming().verified == true
+            && incoming().featured == false
+            && incoming().edited == false
+            && incoming().sample == false
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+          )
+          || (
+            isVerifiedEmail()
+            && isAdmin()
+            && isValidReview(incoming(), true)
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+          )
+        );
+      allow update: if isVerifiedEmail()
+        && isValidId(reviewId)
+        && isValidReview(incoming(), true)
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'displayName', 'type', 'jobTitle', 'role', 'company',
+          'location', 'rating', 'title', 'text', 'photoUrl', 'photoStoragePath',
+          'status', 'verified', 'featured', 'edited', 'sample', 'date', 'updatedAt'
+        ])
+        && isAdmin();
+      allow delete: if isVerifiedEmail() && isValidId(reviewId) && isAdmin();
+    }
+
+    // Private reviewer email contacts (PII isolated): public create-only, admin-only read/delete.
+    match /reviewContacts/{reviewId} {
+      allow create: if isValidId(reviewId)
+        && isValidReviewContact(incoming(), reviewId)
+        && incoming().createdAt == request.time;
+      allow get, list, delete: if isVerifiedEmail() && isValidId(reviewId) && isAdmin();
+      allow update: if false;
     }
   }
 }

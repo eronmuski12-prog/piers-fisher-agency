@@ -53,6 +53,22 @@ service firebase.storage {
       allow update: if false;
     }
 
+    // Reviewer avatar photo uploads: public create & read so approved reviews display photos,
+    // admin-only delete, JPG / PNG / WebP only, max 3 MB.
+    match /reviewPhotos/{uploadId}/{fileName} {
+      allow read: if true;
+      allow create: if request.resource != null
+        && request.resource.size > 0
+        && request.resource.size <= 3 * 1024 * 1024
+        && isValidSiteImageType()
+        && uploadId.size() >= 8
+        && uploadId.size() <= 120
+        && fileName.size() >= 3
+        && fileName.size() <= 200;
+      allow delete: if isAdmin();
+      allow update: if false;
+    }
+
     // Default deny all other paths
     match /{allPaths=**} {
       allow read, write: if false;

@@ -1,3 +1,4 @@
+import { CONTACT_PHONE_DISPLAY } from "./contact";
 import { contactFaqs } from "./faqs";
 import type { SiteContentDoc } from "../types";
 
@@ -26,11 +27,14 @@ export const DEFAULT_SITE_CONTENT: SiteContentDoc = {
   heroHeadlineBottom: "Talent",
   heroTagline:
     "Find vetted C-suite executives, in-demand US opportunities, and the search partners you need to build standout leadership teams.",
-  contactPhone: "+1 (212) 555-0194",
+  contactPhone: CONTACT_PHONE_DISPLAY,
   contactAddressLine1: "450 Park Avenue, Suite 1800",
   contactAddressLine2: "New York, NY 10022",
   internationalCountries:
     "United Kingdom, Canada, Switzerland, Germany, Netherlands, Singapore, Australia",
+  foundedYear: "2009",
+  totalPlacementsCount: 2400,
+  reviewsOpen: true,
   stats: [
     { label: "US Placements", value: 2400, suffix: "+", detail: "Completed since 2009" },
     { label: "Client Organizations", value: 650, suffix: "+", detail: "Public, private & PE-backed" },
@@ -39,6 +43,4 @@ export const DEFAULT_SITE_CONTENT: SiteContentDoc = {
   ],
   targetRoles: [...DEFAULT_TARGET_ROLES],
   faqs: contactFaqs.map((item) => ({ ...item })),
-  customReviews: [],
-  removedReviewIds: [],
 };

@@ -142,7 +142,7 @@ function ensureModal(): HTMLElement {
         errorBox.textContent = "Access denied";
         return;
       }
-      window.location.assign("admin.html");
+      window.location.assign("/admin");
     } catch (err) {
       errorBox.hidden = false;
       errorBox.innerHTML = escapeHtml(getReadableFirebaseError(err));
@@ -187,7 +187,7 @@ function ensureModal(): HTMLElement {
         errorBox.textContent = "Access denied";
         return;
       }
-      window.location.assign("admin.html");
+      window.location.assign("/admin");
     } catch (err) {
       errorBox.hidden = false;
       errorBox.innerHTML = escapeHtml(getReadableFirebaseError(err));

@@ -262,7 +262,7 @@
         "action": { "type": "string", "minLength": 1, "maxLength": 120 },
         "entityType": {
           "type": "string",
-          "enum": ["job", "placement", "siteImage", "application", "message", "siteContent"]
+          "enum": ["job", "placement", "siteImage", "application", "message", "siteContent", "review"]
         },
         "entityId": { "type": "string", "maxLength": 128 },
         "entityLabel": { "type": "string", "maxLength": 240 },
@@ -271,9 +271,64 @@
       },
       "required": ["actorUid", "actorEmail", "action", "entityType", "entityId", "entityLabel", "createdAt"]
     },
+    "Review": {
+      "title": "Review",
+      "description": "Publicly moderated candidate or employer review stored without private email PII.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "displayName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "type": { "type": "string", "enum": ["employer", "candidate"] },
+        "jobTitle": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "maxLength": 120 },
+        "company": { "type": "string", "maxLength": 120 },
+        "location": { "type": "string", "maxLength": 160 },
+        "rating": { "type": "integer", "minimum": 1, "maximum": 5 },
+        "title": { "type": "string", "maxLength": 120 },
+        "text": { "type": "string", "minLength": 10, "maxLength": 1500 },
+        "photoUrl": { "type": "string", "maxLength": 1200 },
+        "photoStoragePath": { "type": "string", "maxLength": 400 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "origin": { "type": "string", "enum": ["website", "collected"] },
+        "verified": { "type": "boolean" },
+        "featured": { "type": "boolean" },
+        "edited": { "type": "boolean" },
+        "sample": { "type": "boolean" },
+        "date": { "type": "string", "maxLength": 40 },
+        "website": { "type": "string", "maxLength": 0 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "name",
+        "displayName",
+        "type",
+        "rating",
+        "text",
+        "status",
+        "origin",
+        "verified",
+        "featured",
+        "edited",
+        "sample",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ReviewContact": {
+      "title": "ReviewContact",
+      "description": "Admin-only private email associated with a submitted review (PII isolated from /reviews).",
+      "type": "object",
+      "properties": {
+        "reviewId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "minLength": 5, "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["reviewId", "email", "createdAt"]
+    },
     "SiteContent": {
       "title": "SiteContent",
-      "description": "Editable marketing copy, stats, FAQs, target roles, and curated review controls.",
+      "description": "Editable marketing copy, founding year, placement totals, review submission switch, stats, FAQs, and target roles.",
       "type": "object",
       "properties": {
         "heroEyebrow": { "type": "string", "maxLength": 200 },
@@ -285,11 +340,14 @@
         "contactAddressLine1": { "type": "string", "maxLength": 200 },
         "contactAddressLine2": { "type": "string", "maxLength": 200 },
         "internationalCountries": { "type": "string", "maxLength": 400 },
+        "foundedYear": { "type": "string", "maxLength": 12 },
+        "totalPlacementsCount": { "type": "number" },
+        "reviewsOpen": { "type": "boolean" },
         "stats": { "type": "array", "description": "Up to 10 homepage stat items." },
         "targetRoles": { "type": "array", "description": "Up to 50 candidate target role labels." },
         "faqs": { "type": "array", "description": "Up to 50 FAQ items." },
-        "customReviews": { "type": "array", "description": "Up to 100 admin-published reviews." },
-        "removedReviewIds": { "type": "array", "description": "Up to 200 hidden built-in review IDs." },
+        "customReviews": { "type": "array", "description": "Legacy field kept optional for existing docs." },
+        "removedReviewIds": { "type": "array", "description": "Legacy field kept optional for existing docs." },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
@@ -305,8 +363,6 @@
         "stats",
         "targetRoles",
         "faqs",
-        "customReviews",
-        "removedReviewIds",
         "updatedAt"
       ]
     }
@@ -343,6 +399,14 @@
     "/auditLog/{logId}": {
       "schema": { "$ref": "#/entities/AuditLog" },
       "description": "Admin-only immutable activity log; create/read restricted to verified admins, updates/deletes denied."
+    },
+    "/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/Review" },
+      "description": "Public reads approved non-sample reviews only; public creates pending website reviews without email; admin moderates all."
+    },
+    "/reviewContacts/{reviewId}": {
+      "schema": { "$ref": "#/entities/ReviewContact" },
+      "description": "Admin-only private email contacts linked to reviews (PII isolation); public create-only."
     }
   }
 }

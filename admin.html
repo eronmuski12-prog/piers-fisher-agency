@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Partner Console | Piers Fisher Agency</title>
     <meta name="robots" content="noindex, nofollow" />
+    <meta name="theme-color" content="#FAF7F0" />
     <meta name="description" content="Authorized partner management console for Piers Fisher Agency." />
     <meta property="og:image" content="/favicon.svg" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
@@ -17,6 +18,9 @@
           var s = localStorage.getItem("pf-theme-mode");
           var t = s === "dark" || s === "light" ? s : (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
           document.documentElement.setAttribute("data-theme", t);
+          document.documentElement.style.colorScheme = t;
+          var m = document.querySelector('meta[name="theme-color"]');
+          if (m) m.setAttribute("content", t === "dark" ? "#1C1814" : "#FAF7F0");
         } catch (e) {}
       })();
     </script>

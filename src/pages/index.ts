@@ -1,6 +1,5 @@
 import "../styles/main.css";
 import { initBackToTop } from "../components/back-to-top";
-import { initCarousel } from "../components/carousel";
 import { initCookieBanner } from "../components/cookie-banner";
 import { initCounters } from "../components/counter";
 import {
@@ -16,11 +15,12 @@ import { mountHeader } from "../components/header";
 import { initPreloader } from "../components/preloader";
 import { initParallax, initReveal } from "../components/reveal";
 import {
-  initRotatingReviewStrips,
-  renderReviewSnippetCardHtml,
-  renderRotatingReviewStripHtml,
-} from "../components/reviews-ui";
-import { CONTACT_EMAIL_ARIA_LABEL, CONTACT_MAILTO } from "../data/contact";
+  CONTACT_EMAIL_ARIA_LABEL,
+  CONTACT_MAILTO,
+  CONTACT_PHONE_ARIA_LABEL,
+  CONTACT_PHONE_DISPLAY,
+  CONTACT_PHONE_HREF,
+} from "../data/contact";
 import { services } from "../data/faqs";
 import {
   createImagePicker,
@@ -29,8 +29,7 @@ import {
   renderImageHtml,
 } from "../data/images";
 import { usIndustries, usLocations } from "../data/jobs";
-import { reviews } from "../data/reviews";
-import { clientLogos, testimonials } from "../data/testimonials";
+import { clientLogos } from "../data/testimonials";
 import {
   getMergedTickerItems,
   subscribePlacements,
@@ -49,7 +48,6 @@ function renderHomePage(): void {
 
   const picker = createImagePicker([
     ...shuffledSlides.map((s) => getImage(s.imageKey).baseUrl),
-    ...testimonials.map((t) => getImage(t.imageKey).baseUrl),
     getImage("sky-6").baseUrl,
   ]);
 
@@ -81,7 +79,7 @@ function renderHomePage(): void {
               : "mentoring",
       );
       return `
-      <a href="services.html#${service.id}" class="service-tile ${spanClass}" data-reveal="clip" data-reveal-delay="${index * 60}">
+      <a href="/services#${service.id}" class="service-tile ${spanClass}" data-reveal="clip" data-reveal-delay="${index * 60}">
         ${renderImageHtml(asset.id, {
           sizes: "(max-width: 768px) 100vw, 55vw",
         })}
@@ -115,43 +113,9 @@ function renderHomePage(): void {
   const parallaxImg1 = picker.pick("training");
   const parallaxImg2 = picker.pick("skylines");
   const parallaxImg3 = picker.pick("cityScenes");
+  const trustBandBg = picker.pick("boardrooms");
   const tickerBg = picker.pick("coworkingSpaces");
   const ctaBg = picker.pick("conferences");
-
-  const testimonialSlidesHtml = testimonials
-    .map(
-      (item, index) => `
-      <article class="testimonial-slide${index === 0 ? " is-active" : ""}" data-carousel-slide aria-hidden="${index === 0 ? "false" : "true"}">
-        <div class="testimonial-media">
-          ${renderImageHtml(item.imageKey, {
-            sizes: "(max-width: 840px) 100vw, 42vw",
-            widths: [480, 800, 1024],
-            altOverride: `Portrait of ${item.author}, ${item.role} at ${item.company}`,
-          })}
-        </div>
-        <div class="testimonial-body">
-          <span class="meta-line">${escapeHtml(item.outcome)} · ${escapeHtml(item.location)}</span>
-          <blockquote class="testimonial-quote">&ldquo;${escapeHtml(item.quote)}&rdquo;</blockquote>
-          <div class="testimonial-author">
-            <strong>${escapeHtml(item.author)}</strong>
-            <span class="meta-line">${escapeHtml(item.role)} · ${escapeHtml(item.company)}</span>
-          </div>
-        </div>
-      </article>`,
-    )
-    .join("");
-
-  const testimonialDotsHtml = testimonials
-    .map(
-      (item, index) =>
-        `<button type="button" class="carousel-dot${index === 0 ? " is-active" : ""}" data-carousel-dot aria-selected="${index === 0 ? "true" : "false"}" aria-label="View testimonial from ${escapeHtml(item.author)}"></button>`,
-    )
-    .join("");
-
-  const homeReviewsHtml = reviews
-    .slice(0, 3)
-    .map((r) => renderReviewSnippetCardHtml(r))
-    .join("");
 
   const marqueeHtml = [...clientLogos, ...clientLogos]
     .map((name) => `<span class="marquee-item">${escapeHtml(name)}</span>`)
@@ -181,8 +145,8 @@ function renderHomePage(): void {
             you need to build standout leadership teams.
           </p>
           <div class="hero-ctas">
-            <a href="jobs.html" class="btn-hero-crimson">Find a job</a>
-            <a href="employers.html" class="btn-hero-ice">Find talent</a>
+            <a href="/jobs" class="btn-hero-crimson">Find a job</a>
+            <a href="/employers" class="btn-hero-ice">Find talent</a>
           </div>
         </div>
 
@@ -223,8 +187,6 @@ function renderHomePage(): void {
       </div>
     </section>
 
-    ${renderRotatingReviewStripHtml()}
-
     <div data-home-ticker-host>
       ${renderLiveTickerHtml(getMergedTickerItems([]), tickerBg.id)}
     </div>
@@ -236,7 +198,7 @@ function renderHomePage(): void {
             <p class="section-kicker">Core Practices</p>
             <h2 class="section-title">Search expertise across every critical seat.</h2>
           </div>
-          <a href="services.html" class="text-link">Explore all services &rarr;</a>
+          <a href="/services" class="text-link">Explore all services &rarr;</a>
         </div>
         <div class="services-bento">
           ${serviceTilesHtml}
@@ -260,7 +222,7 @@ function renderHomePage(): void {
           so every appointment commands undivided attention.
         </p>
         <div>
-          <a href="about.html" class="btn btn-gold">Meet the Partnership</a>
+          <a href="/about" class="btn btn-gold">Meet the Partnership</a>
         </div>
       </div>
     </section>
@@ -272,7 +234,7 @@ function renderHomePage(): void {
             <p class="section-kicker">Living Archive</p>
             <h2 class="section-title">Interviews, panels, and leadership rooms in motion.</h2>
           </div>
-          <a href="gallery.html" class="text-link">Full gallery &rarr;</a>
+          <a href="/gallery" class="text-link">Full gallery &rarr;</a>
         </div>
         ${renderMosaicWallHtml(mosaicAssets, ["interviews", "handshakes", "boardrooms", "coworkingSpaces", "conferences", "training", "mentoring", "skylines"], "home-mosaic")}
       </div>
@@ -319,7 +281,7 @@ function renderHomePage(): void {
             <p class="section-kicker">Inside the Practice</p>
             <h2 class="section-title">Drag through recent moments across our US desks.</h2>
           </div>
-          <a href="gallery.html" class="text-link">Explore archive &rarr;</a>
+          <a href="/gallery" class="text-link">Explore archive &rarr;</a>
         </div>
         ${renderDraggableCarouselHtml(dragPhotos, "home-drag")}
       </div>
@@ -329,32 +291,18 @@ function renderHomePage(): void {
       ${renderPhotoMarqueeHtml(marqueeRowA, marqueeRowB)}
     </section>
 
-    <section class="section section-alt">
-      <div class="container">
-        <div class="section-header-row" data-reveal>
-          <div class="section-header">
-            <p class="section-kicker">Client Perspectives</p>
-            <h2 class="section-title">Trusted by US CEOs, boards, and founders.</h2>
-          </div>
-          <a href="reviews.html" class="text-link">Read all reviews &rarr;</a>
-        </div>
-        <div class="testimonial-carousel" data-testimonial-carousel>
-          <div class="testimonial-stage">
-            ${testimonialSlidesHtml}
-          </div>
-          <div class="testimonial-controls">
-            <div class="carousel-dots" role="tablist" aria-label="Testimonial slides">
-              ${testimonialDotsHtml}
-            </div>
-            <div class="carousel-arrows">
-              <button type="button" class="carousel-btn" data-carousel-prev aria-label="Previous testimonial">&#8592;</button>
-              <button type="button" class="carousel-btn" data-carousel-next aria-label="Next testimonial">&#8594;</button>
-            </div>
-          </div>
-        </div>
-        <div class="reviews-grid" style="margin-top:1.75rem;">
-          ${homeReviewsHtml}
-        </div>
+    <section class="trust-photo-band" aria-label="Client trust overview">
+      ${renderImageHtml(trustBandBg.id, {
+        className: "trust-photo-bg",
+        sizes: "100vw",
+        widths: [800, 1280, 1920],
+        blurUp: false,
+      })}
+      <div class="trust-photo-scrim" aria-hidden="true"></div>
+      <div class="container trust-photo-inner" data-reveal>
+        <h2 class="trust-photo-title" data-trust-heading>Trusted since 2009</h2>
+        <p class="trust-photo-copy" data-trust-copy>Over 2,400 candidates placed with confidence</p>
+        <a href="/reviews" class="btn btn-gold">Read what our clients say</a>
       </div>
     </section>
 
@@ -370,9 +318,9 @@ function renderHomePage(): void {
         <div class="container">
           <p class="page-hero-kicker" style="text-align:center;margin-bottom:1.25rem;">Selected US Clients</p>
         </div>
-        <div class="marquee-wrap" style="border-color:rgba(248,246,242,0.22);" aria-label="Selected client companies">
+        <div class="marquee-wrap" style="border-color:var(--overlay-chip-border);" aria-label="Selected client companies">
           <div class="marquee-track">
-            ${marqueeHtml.replace(/class="marquee-item"/g, 'class="marquee-item" style="color:#f3ebdd;"')}
+            ${marqueeHtml.replace(/class="marquee-item"/g, 'class="marquee-item" style="color:var(--text-on-dark);"')}
           </div>
         </div>
       </div>
@@ -394,9 +342,10 @@ function renderHomePage(): void {
           every inquiry is answered personally within one business day.
         </p>
         <div class="hero-ctas">
-          <a href="contact.html" class="btn btn-gold">Speak With a Partner</a>
+          <a href="/contact" class="btn btn-gold">Speak With a Partner</a>
+          <a href="${CONTACT_PHONE_HREF}" class="btn btn-outline-light" aria-label="${CONTACT_PHONE_ARIA_LABEL}">${CONTACT_PHONE_DISPLAY}</a>
           <a href="${CONTACT_MAILTO}" class="btn btn-outline-light" aria-label="${CONTACT_EMAIL_ARIA_LABEL}">Email us</a>
-          <a href="jobs.html" class="btn btn-outline-light">View Open Roles</a>
+          <a href="/jobs" class="btn btn-outline-light">View Open Roles</a>
         </div>
       </div>
     </section>
@@ -434,18 +383,14 @@ function renderHomePage(): void {
         if (loc) params.set("location", loc);
         if (sec) params.set("industry", sec);
         const q = params.toString();
-        window.location.href = q ? `jobs.html?${q}` : "jobs.html";
+        window.location.href = q ? `/jobs?${q}` : "/jobs";
       } else {
         if (loc) params.set("location", loc);
         if (sec) params.set("sector", sec);
         const q = params.toString();
-        window.location.href = q ? `employers.html?${q}#hiring-form` : "employers.html#hiring-form";
+        window.location.href = q ? `/employers?${q}#hiring-form` : "/employers#hiring-form";
       }
     });
-  }
-  const testimonialCarousel = qs("[data-testimonial-carousel]");
-  if (testimonialCarousel) {
-    initCarousel(testimonialCarousel, { intervalMs: 7000 });
   }
 
   const applyLiveSiteContent = (content: SiteContentDoc): void => {
@@ -465,6 +410,15 @@ function renderHomePage(): void {
     if (eyebrowEl && content.heroEyebrow) {
       eyebrowEl.textContent = content.heroEyebrow;
     }
+    const trustHeading = qs("[data-trust-heading]");
+    if (trustHeading) {
+      trustHeading.textContent = `Trusted since ${content.foundedYear || "2009"}`;
+    }
+    const trustCopy = qs("[data-trust-copy]");
+    if (trustCopy) {
+      const countFormatted = (Number(content.totalPlacementsCount) || 2400).toLocaleString("en-US");
+      trustCopy.textContent = `Over ${countFormatted} candidates placed with confidence`;
+    }
     const statsStrip = qs(".stats-strip");
     if (statsStrip && content.stats.length > 0) {
       const items = qsa<HTMLElement>(".stat-item", statsStrip);
@@ -474,16 +428,18 @@ function renderHomePage(): void {
         const numEl = el.querySelector<HTMLElement>(".stat-number");
         const labelEl = el.querySelector<HTMLElement>(".stat-label");
         const detailEl = el.querySelector<HTMLElement>(".stat-detail");
+        const displayValue = idx === 0 ? Number(content.totalPlacementsCount) || stat.value : stat.value;
+        const displayDetail = idx === 0 ? `Completed since ${content.foundedYear || "2009"}` : stat.detail;
         if (numEl) {
-          numEl.dataset.counter = String(stat.value);
+          numEl.dataset.counter = String(displayValue);
           numEl.dataset.suffix = stat.suffix;
-          numEl.textContent = `${stat.value.toLocaleString("en-US")}${stat.suffix}`;
+          numEl.textContent = `${displayValue.toLocaleString("en-US")}${stat.suffix}`;
         }
         if (labelEl) {
           labelEl.textContent = stat.label;
         }
         if (detailEl) {
-          detailEl.textContent = stat.detail;
+          detailEl.textContent = displayDetail;
         }
       });
     }
@@ -514,6 +470,5 @@ onReady(() => {
   initCounters();
   initReveal();
   initParallax();
-  initRotatingReviewStrips();
   initDynamicMedia();
 });

@@ -10,12 +10,14 @@ import { mountHeader } from "../components/header";
 import { initPreloader } from "../components/preloader";
 import { initParallax, initReveal } from "../components/reveal";
 import {
-  renderReviewSnippetCardHtml,
-} from "../components/reviews-ui";
-import { CONTACT_EMAIL_ARIA_LABEL, CONTACT_MAILTO } from "../data/contact";
+  CONTACT_EMAIL_ARIA_LABEL,
+  CONTACT_MAILTO,
+  CONTACT_PHONE_ARIA_LABEL,
+  CONTACT_PHONE_DISPLAY,
+  CONTACT_PHONE_HREF,
+} from "../data/contact";
 import { createImagePicker, getImage, renderImageHtml } from "../data/images";
 import { blogPosts } from "../data/posts";
-import { reviews } from "../data/reviews";
 import { subscribeSiteImages } from "../lib/firestore-service";
 import { escapeHtml, onReady, qs } from "../utils/dom";
 import { getQueryParam } from "../utils/query";
@@ -77,7 +79,7 @@ function renderBlogPostPage(): void {
   const relatedHtml = relatedPosts
     .map(
       (item) => `
-      <a href="blog-post.html?slug=${encodeURIComponent(item.slug)}" class="editorial-card">
+      <a href="/blog-post?slug=${encodeURIComponent(item.slug)}" class="editorial-card">
         <div class="editorial-card-media">
           ${renderImageHtml(item.imageKey, {
             sizes: "(max-width: 720px) 100vw, 33vw",
@@ -96,7 +98,7 @@ function renderBlogPostPage(): void {
     <section class="section" style="padding-top:calc(var(--header-height) + 3.5rem);">
       <div class="container">
         <article class="article-layout">
-          <a href="blog.html" class="text-link" style="align-self:flex-start;">&larr; Back to Insights</a>
+          <a href="/blog" class="text-link" style="align-self:flex-start;">&larr; Back to Insights</a>
           <div class="meta-line">
             <span>${escapeHtml(post.category)}</span>
             <span aria-hidden="true">&middot;</span>
@@ -125,14 +127,7 @@ function renderBlogPostPage(): void {
               <strong>${escapeHtml(post.author)}</strong>
               <p class="meta-line">${escapeHtml(post.authorRole)} &middot; Piers Fisher Agency</p>
             </div>
-            <a href="contact.html" class="btn btn-primary btn-sm">Discuss With Our Partners</a>
-          </div>
-
-          <div style="margin-top:0.75rem;">
-            ${renderReviewSnippetCardHtml(reviews[15])}
-            <div style="margin-top:0.6rem;text-align:right;">
-              <a href="reviews.html" class="text-link">Read all reviews &rarr;</a>
-            </div>
+            <a href="/contact" class="btn btn-primary btn-sm">Discuss With Our Partners</a>
           </div>
         </article>
       </div>
@@ -149,7 +144,8 @@ function renderBlogPostPage(): void {
         <p class="page-hero-kicker">Partner Consultation</p>
         <h2 class="parallax-title">Benchmark your next leadership hire against live US market data.</h2>
         <div class="hero-ctas" style="justify-content:center;">
-          <a href="contact.html" class="btn btn-gold">Speak With a Partner</a>
+          <a href="/contact" class="btn btn-gold">Speak With a Partner</a>
+          <a href="${CONTACT_PHONE_HREF}" class="btn btn-outline-light" aria-label="${CONTACT_PHONE_ARIA_LABEL}">${CONTACT_PHONE_DISPLAY}</a>
           <a href="${CONTACT_MAILTO}" class="btn btn-outline-light" aria-label="${CONTACT_EMAIL_ARIA_LABEL}">Email us</a>
         </div>
       </div>

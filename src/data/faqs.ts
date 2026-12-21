@@ -1,5 +1,5 @@
 import type { FaqItem, ProcessStep, ServiceItem } from "../types";
-import { CONTACT_EMAIL } from "./contact";
+import { CONTACT_EMAIL, CONTACT_PHONE_DISPLAY } from "./contact";
 
 export const contactFaqs: readonly FaqItem[] = [
   {
@@ -12,7 +12,7 @@ export const contactFaqs: readonly FaqItem[] = [
     id: "faq-2",
     question: "Do you handle confidential replacement searches?",
     answer:
-      `Yes. Roughly a third of our mandates are strictly confidential. We use double-blind position briefs, private interview suites at our US offices, and executed NDAs before disclosing client identity. Write directly to ${CONTACT_EMAIL} to arrange a private partner briefing.`,
+      `Yes. Roughly a third of our mandates are strictly confidential. We use double-blind position briefs, private interview suites at our US offices, and executed NDAs before disclosing client identity. Call ${CONTACT_PHONE_DISPLAY} or write directly to ${CONTACT_EMAIL} to arrange a private partner briefing.`,
   },
   {
     id: "faq-3",
@@ -30,7 +30,7 @@ export const contactFaqs: readonly FaqItem[] = [
     id: "faq-5",
     question: "How should senior candidates share their background discreetly?",
     answer:
-      `You can upload your resume directly through our Candidates page or email ${CONTACT_EMAIL} to request a private introductory call. Your profile is never shared with any employer without your explicit prior approval for that specific role.`,
+      `You can upload your resume directly through our Candidates page, call ${CONTACT_PHONE_DISPLAY}, or email ${CONTACT_EMAIL} to request a private introductory call. Your profile is never shared with any employer without your explicit prior approval for that specific role.`,
   },
   {
     id: "faq-6",
@@ -89,7 +89,7 @@ export const services: readonly ServiceItem[] = [
     ],
     imageKey: "boardroom",
     ctaLabel: "Discuss an Executive Search",
-    ctaHref: "employers.html#hiring-form",
+    ctaHref: "/employers#hiring-form",
   },
   {
     id: "permanent-placement",
@@ -106,7 +106,7 @@ export const services: readonly ServiceItem[] = [
     ],
     imageKey: "oneOnOne",
     ctaLabel: "Browse Open Roles",
-    ctaHref: "jobs.html",
+    ctaHref: "/jobs",
   },
   {
     id: "contract-staffing",
@@ -123,7 +123,7 @@ export const services: readonly ServiceItem[] = [
     ],
     imageKey: "contractSigning",
     ctaLabel: "Request Interim Talent",
-    ctaHref: "employers.html#hiring-form",
+    ctaHref: "/employers#hiring-form",
   },
   {
     id: "talent-consulting",
@@ -140,7 +140,7 @@ export const services: readonly ServiceItem[] = [
     ],
     imageKey: "whiteboard",
     ctaLabel: "Speak With an Advisor",
-    ctaHref: "contact.html",
+    ctaHref: "/contact",
   },
 ];
 

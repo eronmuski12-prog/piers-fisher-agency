@@ -13,16 +13,17 @@ import { mountHeader } from "../components/header";
 import { mountJobSeekerForm } from "../components/job-seeker-form";
 import { initPreloader } from "../components/preloader";
 import { initParallax, initReveal } from "../components/reveal";
-import { renderReviewSnippetCardHtml } from "../components/reviews-ui";
 import {
   CONTACT_EMAIL,
   CONTACT_EMAIL_ARIA_LABEL,
   CONTACT_MAILTO,
+  CONTACT_PHONE_ARIA_LABEL,
+  CONTACT_PHONE_DISPLAY,
+  CONTACT_PHONE_HREF,
 } from "../data/contact";
 import { interviewTips } from "../data/faqs";
 import { createImagePicker, getImage, renderImageHtml } from "../data/images";
 import { careerAdviceCards } from "../data/posts";
-import { reviews } from "../data/reviews";
 import { subscribePublicJobs } from "../lib/firestore-service";
 import type { Job } from "../types";
 import { escapeHtml, onReady, qs } from "../utils/dom";
@@ -83,12 +84,6 @@ function renderCandidatesPage(): void {
     )
     .join("");
 
-  const candidateReviewsHtml = reviews
-    .filter((r) => r.type === "candidate")
-    .slice(3, 6)
-    .map(renderReviewSnippetCardHtml)
-    .join("");
-
   const urlMode = getQueryParam("mode");
   const urlJobId = getQueryParam("jobId");
   const isJobMode = urlMode === "job" && Boolean(urlJobId);
@@ -124,7 +119,7 @@ function renderCandidatesPage(): void {
         </div>
 
         <div class="seeker-path-grid">
-          <a href="jobs.html" class="seeker-path-card seeker-path-card-link${!showingSeekerForm ? " is-active" : ""}">
+          <a href="/jobs" class="seeker-path-card seeker-path-card-link${!showingSeekerForm ? " is-active" : ""}">
             <span class="seeker-path-kicker">Open Mandates</span>
             <strong>Apply for a listed job</strong>
             <span>Browse our active opportunities and submit a focused 3-step application tied directly to the role you choose.</span>
@@ -155,10 +150,11 @@ function renderCandidatesPage(): void {
             <h3 style="font-size:1.2rem;margin-bottom:0.45rem;" data-path-heading></h3>
             <p style="font-size:0.9rem;color:var(--text-muted);margin-bottom:0.85rem;" data-path-copy></p>
             <p class="form-email-note" style="text-align:left;margin-top:0.5rem;">
+              Prefer to call? <a href="${CONTACT_PHONE_HREF}" aria-label="${CONTACT_PHONE_ARIA_LABEL}">${CONTACT_PHONE_DISPLAY}</a>.
               Resume optional — or email it to <a href="${CONTACT_MAILTO}" aria-label="${CONTACT_EMAIL_ARIA_LABEL}">${CONTACT_EMAIL}</a>.
             </p>
             <p class="form-email-note" style="text-align:left;margin-top:0.4rem;">
-              Protected under our <a href="privacy.html">Privacy Notice</a>.
+              Protected under our <a href="/privacy">Privacy Notice</a>.
             </p>
           </div>
           <div class="app-shell-main" id="candidate-multi-step-host"></div>
@@ -173,7 +169,7 @@ function renderCandidatesPage(): void {
             <p class="section-kicker">Career Advice</p>
             <h2 class="section-title">Practical guidance from search partners.</h2>
           </div>
-          <a href="jobs.html" class="text-link">Browse open US roles &rarr;</a>
+          <a href="/jobs" class="text-link">Browse open US roles &rarr;</a>
         </div>
         <div class="values-grid">
           ${adviceHtml}
@@ -214,21 +210,6 @@ function renderCandidatesPage(): void {
       <div class="container parallax-content" data-reveal="scale">
         <p class="page-hero-kicker">Zero Unapproved Submissions</p>
         <h2 class="parallax-title">Your resume only moves forward when you say yes.</h2>
-      </div>
-    </section>
-
-    <section class="section">
-      <div class="container">
-        <div class="section-header-row" data-reveal>
-          <div class="section-header">
-            <p class="section-kicker">Candidate Stories</p>
-            <h2 class="section-title">Real transitions led with discretion.</h2>
-          </div>
-          <a href="reviews.html" class="text-link">Read all reviews &rarr;</a>
-        </div>
-        <div class="reviews-grid">
-          ${candidateReviewsHtml}
-        </div>
       </div>
     </section>
 
@@ -299,7 +280,7 @@ function renderCandidatesPage(): void {
               profile if you&rsquo;re exploring unlisted opportunities.
             </p>
             <div style="display:flex;gap:0.75rem;flex-wrap:wrap;margin-top:0.25rem;">
-              <a href="jobs.html" class="btn btn-primary btn-sm">Browse Open Roles</a>
+              <a href="/jobs" class="btn btn-primary btn-sm">Browse Open Roles</a>
               <button type="button" class="btn btn-outline btn-sm" id="fallback-to-seeker-btn">Tell us what you&rsquo;re looking for</button>
             </div>
           </div>
@@ -344,7 +325,7 @@ function renderCandidatesPage(): void {
           <h3>${escapeHtml(preselectedJob.title)} &mdash; ${escapeHtml(preselectedJob.companyName ?? preselectedJob.company)}</h3>
           <p><strong>${escapeHtml(heading)}.</strong> ${escapeHtml(copy)}</p>
           <div style="display:flex;gap:0.75rem;flex-wrap:wrap;margin-top:0.4rem;">
-            <a href="jobs.html?industry=${encodeURIComponent(preselectedJob.industry)}" class="btn btn-primary btn-sm">See similar open roles</a>
+            <a href="/jobs?industry=${encodeURIComponent(preselectedJob.industry)}" class="btn btn-primary btn-sm">See similar open roles</a>
             <button type="button" class="btn btn-outline btn-sm" id="closed-to-seeker-btn">Tell us what you&rsquo;re looking for</button>
           </div>
         </div>

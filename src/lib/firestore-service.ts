@@ -12,6 +12,7 @@ import {
   setDoc,
   Timestamp,
   updateDoc,
+  where,
   writeBatch,
   type Unsubscribe,
 } from "firebase/firestore";
@@ -24,7 +25,7 @@ import {
 import type { User } from "firebase/auth";
 import { DEFAULT_SITE_CONTENT } from "../data/site-defaults";
 import { jobs as localSeedJobs } from "../data/jobs";
-import { liveActivityItems, reviews as localReviews } from "../data/reviews";
+import { liveActivityItems, REVIEW_PHOTO_MAX_BYTES, REVIEW_TEXT_MAX } from "../data/reviews";
 import type {
   ActivityTickerItem,
   AuditEntityType,
@@ -35,6 +36,10 @@ import type {
   MessageRecord,
   PlacementRecord,
   Review,
+  ReviewContact,
+  ReviewOrigin,
+  ReviewStatus,
+  ReviewType,
   SiteContentDoc,
   SiteImage,
   SiteImageCategory,
@@ -64,10 +69,14 @@ const SITE_CONTENT_COL = "siteContent";
 const SITE_IMAGES_COL = "siteImages";
 const AUDIT_LOG_COL = "auditLog";
 const ADMINS_COL = "admins";
+const REVIEWS_COL = "reviews";
+const REVIEW_CONTACTS_COL = "reviewContacts";
 
 const PUBLIC_JOBS_LIMIT = 150;
 const ADMIN_JOBS_LIMIT = 200;
 const ADMIN_APPS_LIMIT = 200;
+const PUBLIC_REVIEWS_LIMIT = 500;
+const ADMIN_REVIEWS_LIMIT = 500;
 const ADMIN_MESSAGES_LIMIT = 200;
 const PLACEMENTS_LIMIT = 100;
 const SITE_IMAGES_LIMIT = 300;
@@ -968,6 +977,18 @@ export function mergeSiteContent(partial: Partial<SiteContentDoc> | null | undef
       partial.contactAddressLine2 || DEFAULT_SITE_CONTENT.contactAddressLine2,
     internationalCountries:
       partial.internationalCountries || DEFAULT_SITE_CONTENT.internationalCountries,
+    foundedYear:
+      typeof partial.foundedYear === "string" && partial.foundedYear.trim()
+        ? partial.foundedYear.trim()
+        : DEFAULT_SITE_CONTENT.foundedYear,
+    totalPlacementsCount:
+      typeof partial.totalPlacementsCount === "number" && Number.isFinite(partial.totalPlacementsCount) && partial.totalPlacementsCount >= 0
+        ? Math.round(partial.totalPlacementsCount)
+        : DEFAULT_SITE_CONTENT.totalPlacementsCount,
+    reviewsOpen:
+      typeof partial.reviewsOpen === "boolean"
+        ? partial.reviewsOpen
+        : DEFAULT_SITE_CONTENT.reviewsOpen,
     stats:
       Array.isArray(partial.stats) && partial.stats.length > 0
         ? partial.stats
@@ -980,10 +1001,6 @@ export function mergeSiteContent(partial: Partial<SiteContentDoc> | null | undef
       Array.isArray(partial.faqs) && partial.faqs.length > 0
         ? partial.faqs
         : DEFAULT_SITE_CONTENT.faqs,
-    customReviews: Array.isArray(partial.customReviews) ? partial.customReviews : [],
-    removedReviewIds: Array.isArray(partial.removedReviewIds)
-      ? partial.removedReviewIds
-      : [],
     updatedAt: partial.updatedAt ? toEpochMs(partial.updatedAt) : undefined,
   };
 }
@@ -1058,22 +1075,20 @@ export async function saveSiteContentDoc(content: SiteContentDoc): Promise<void>
       contactAddressLine1: clampStr(content.contactAddressLine1, 200),
       contactAddressLine2: clampStr(content.contactAddressLine2, 200),
       internationalCountries: clampStr(content.internationalCountries, 400),
+      foundedYear: clampStr(content.foundedYear || DEFAULT_SITE_CONTENT.foundedYear, 12),
+      totalPlacementsCount: Math.max(
+        0,
+        Math.min(10000000, Math.round(Number(content.totalPlacementsCount) || 0)),
+      ),
+      reviewsOpen: content.reviewsOpen !== false,
       stats: Array.isArray(content.stats) ? content.stats.slice(0, 10) : [],
       targetRoles: clampStrList(content.targetRoles, 50, 160),
       faqs: Array.isArray(content.faqs) ? content.faqs.slice(0, 50) : [],
-      customReviews: Array.isArray(content.customReviews) ? content.customReviews.slice(0, 100) : [],
-      removedReviewIds: clampStrList(content.removedReviewIds, 200, 100),
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
   }
-}
-
-export function getMergedReviews(content: SiteContentDoc): Review[] {
-  const removed = new Set(content.removedReviewIds ?? []);
-  const custom = content.customReviews ?? [];
-  return [...custom, ...localReviews.filter((r) => !removed.has(r.id))];
 }
 
 export function getMergedTickerItems(placements: readonly PlacementRecord[]): ActivityTickerItem[] {
@@ -1469,4 +1484,461 @@ export function subscribeAuditLogs(
       }
     },
   );
+}
+
+// ---------------------------------------------------------------------------
+// Reviews Collection (moderated) & Admin-Only Review Contacts (PII isolated)
+// ---------------------------------------------------------------------------
+function normalizeReviewDoc(id: string, raw: Record<string, unknown>): Review {
+  const rawRating = Number(raw.rating ?? 5);
+  const rating = (
+    Number.isFinite(rawRating)
+      ? Math.min(5, Math.max(1, Math.round(rawRating)))
+      : 5
+  ) as 1 | 2 | 3 | 4 | 5;
+  const rawType = raw.type === "candidate" ? "candidate" : "employer";
+  const rawStatus: ReviewStatus =
+    raw.status === "approved" || raw.status === "rejected" ? raw.status : "pending";
+  const rawOrigin: ReviewOrigin = raw.origin === "collected" ? "collected" : "website";
+  const name = clampStr(raw.name ?? "", 120);
+  const displayName = clampStr(raw.displayName ?? name, 120) || name;
+  const createdAt = toEpochMs(raw.createdAt);
+  const updatedAt = raw.updatedAt ? toEpochMs(raw.updatedAt) : createdAt;
+  return {
+    id,
+    name,
+    displayName,
+    type: rawType as ReviewType,
+    jobTitle: clampStr(raw.jobTitle ?? raw.role ?? "", 120),
+    role: clampStr(raw.role ?? raw.jobTitle ?? "", 120),
+    company: clampStr(raw.company ?? "", 120),
+    location: clampStr(raw.location ?? "", 160),
+    rating,
+    title: clampStr(raw.title ?? "", 120),
+    text: clampStr(raw.text ?? "", REVIEW_TEXT_MAX),
+    photoUrl: sanitizeExternalUrl(typeof raw.photoUrl === "string" ? raw.photoUrl : "") || "",
+    photoStoragePath: clampStr(raw.photoStoragePath ?? "", 400),
+    status: rawStatus,
+    origin: rawOrigin,
+    verified: raw.verified === true,
+    featured: raw.featured === true,
+    edited: raw.edited === true,
+    sample: raw.sample === true,
+    date: clampStr(raw.date ?? "", 40),
+    createdAt,
+    updatedAt,
+  };
+}
+
+export function subscribeApprovedReviews(
+  onData: (reviews: Review[]) => void,
+  onError?: (err: unknown) => void,
+): Unsubscribe {
+  if (!isFirebaseConfigured || !db) {
+    onData([]);
+    return () => {};
+  }
+  const q = query(
+    collection(db, REVIEWS_COL),
+    where("status", "==", "approved"),
+    where("sample", "==", false),
+    limit(PUBLIC_REVIEWS_LIMIT),
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list = snapshot.docs
+        .map((d) => normalizeReviewDoc(d.id, d.data() as Record<string, unknown>))
+        .filter((r) => r.status === "approved" && r.sample !== true)
+        .sort((a, b) => Number(b.featured) - Number(a.featured) || b.createdAt - a.createdAt);
+      onData(list);
+    },
+    (err) => {
+      try {
+        handleFirestoreError(err, OperationType.LIST, REVIEWS_COL);
+      } catch (wrapped) {
+        onError?.(wrapped);
+      }
+      onData([]);
+    },
+  );
+}
+
+export function subscribeAllReviewsAdmin(
+  onData: (reviews: Review[]) => void,
+  onError?: (err: unknown) => void,
+): Unsubscribe {
+  if (!isFirebaseConfigured || !db) {
+    onData([]);
+    return () => {};
+  }
+  const q = query(
+    collection(db, REVIEWS_COL),
+    orderBy("createdAt", "desc"),
+    limit(ADMIN_REVIEWS_LIMIT),
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list = snapshot.docs.map((d) =>
+        normalizeReviewDoc(d.id, d.data() as Record<string, unknown>),
+      );
+      onData(list);
+    },
+    (err) => {
+      try {
+        handleFirestoreError(err, OperationType.LIST, REVIEWS_COL);
+      } catch (wrapped) {
+        onError?.(wrapped);
+      }
+    },
+  );
+}
+
+export function subscribeReviewContactsAdmin(
+  onData: (contactsByReviewId: Record<string, ReviewContact>) => void,
+  onError?: (err: unknown) => void,
+): Unsubscribe {
+  if (!isFirebaseConfigured || !db) {
+    onData({});
+    return () => {};
+  }
+  const q = query(collection(db, REVIEW_CONTACTS_COL), limit(ADMIN_REVIEWS_LIMIT));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const map: Record<string, ReviewContact> = {};
+      snapshot.docs.forEach((d) => {
+        const raw = d.data() as Record<string, unknown>;
+        const reviewId = clampStr(raw.reviewId ?? d.id, 128);
+        const email = clampStr(raw.email ?? "", 200);
+        if (email) {
+          map[reviewId] = {
+            id: d.id,
+            reviewId,
+            email,
+            createdAt: toEpochMs(raw.createdAt),
+          };
+        }
+      });
+      onData(map);
+    },
+    (err) => {
+      try {
+        handleFirestoreError(err, OperationType.LIST, REVIEW_CONTACTS_COL);
+      } catch (wrapped) {
+        onError?.(wrapped);
+      }
+    },
+  );
+}
+
+export async function uploadReviewPhotoFile(
+  file: Blob,
+  fileName: string,
+  onProgress?: (percent: number) => void,
+): Promise<{ url: string; path: string }> {
+  if (!storage) {
+    throw new Error("Photo upload is unavailable right now. You can submit your review without a photo.");
+  }
+  const allowedTypes = new Set(["image/jpeg", "image/png", "image/webp"]);
+  const resolvedType = allowedTypes.has(file.type) ? file.type : "image/jpeg";
+  if (file.size <= 0 || file.size > REVIEW_PHOTO_MAX_BYTES) {
+    throw new Error("Photo must be non-empty and 3 MB or smaller.");
+  }
+  const safeName = sanitizeStorageFileName(fileName || "reviewer-photo.jpg");
+  const uploadId = generateRandomUploadId();
+  const storagePath = `reviewPhotos/${uploadId}/${safeName}`;
+  const storageRef = ref(storage, storagePath);
+  const task = uploadBytesResumable(storageRef, file, {
+    contentType: resolvedType,
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    task.on(
+      "state_changed",
+      (snapshot) => {
+        if (snapshot.totalBytes > 0) {
+          onProgress?.(Math.round((snapshot.bytesTransferred / snapshot.totalBytes) * 100));
+        }
+      },
+      reject,
+      () => resolve(),
+    );
+  });
+
+  const url = await getDownloadURL(task.snapshot.ref);
+  return { url, path: storagePath };
+}
+
+export interface SubmitPublicReviewInput {
+  readonly name: string;
+  readonly displayName: string;
+  readonly type: ReviewType;
+  readonly jobTitle?: string;
+  readonly company?: string;
+  readonly rating: 1 | 2 | 3 | 4 | 5;
+  readonly title?: string;
+  readonly text: string;
+  readonly photoUrl?: string;
+  readonly photoStoragePath?: string;
+  readonly privateEmail?: string;
+  readonly website?: string;
+}
+
+export async function submitPublicReviewDoc(
+  input: SubmitPublicReviewInput,
+): Promise<string> {
+  if (!db) {
+    throw new Error("Firebase is not configured.");
+  }
+  if (input.website && input.website.trim().length > 0) {
+    throw new Error("Submission could not be processed.");
+  }
+  const safePhotoUrl = input.photoUrl ? sanitizeExternalUrl(input.photoUrl) : "";
+  const docPayload: Record<string, unknown> = {
+    name: clampStr(input.name, 120),
+    displayName: clampStr(input.displayName || input.name, 120),
+    type: input.type === "candidate" ? "candidate" : "employer",
+    jobTitle: clampStr(input.jobTitle ?? "", 120),
+    company: clampStr(input.company ?? "", 120),
+    rating: Math.min(5, Math.max(1, Math.round(input.rating))),
+    title: clampStr(input.title ?? "", 120),
+    text: clampStr(input.text, REVIEW_TEXT_MAX),
+    photoUrl: safePhotoUrl,
+    photoStoragePath: clampStr(input.photoStoragePath ?? "", 400),
+    status: "pending",
+    origin: "website",
+    verified: true,
+    featured: false,
+    edited: false,
+    sample: false,
+    date: new Date().toLocaleDateString("en-US", { month: "short", year: "numeric" }),
+    website: "",
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  let reviewId = "";
+  try {
+    const created = await addDoc(collection(db, REVIEWS_COL), docPayload);
+    reviewId = created.id;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, REVIEWS_COL);
+  }
+
+  const email = (input.privateEmail ?? "").trim();
+  if (email && reviewId) {
+    try {
+      await setDoc(doc(db, REVIEW_CONTACTS_COL, reviewId), {
+        reviewId,
+        email: clampStr(email, 200),
+        createdAt: serverTimestamp(),
+      });
+    } catch {
+      // Do not fail the already-saved review if optional contact save fails
+    }
+  }
+  return reviewId;
+}
+
+export async function addAdminReviewDoc(input: {
+  name: string;
+  displayName?: string;
+  type: ReviewType;
+  jobTitle?: string;
+  company?: string;
+  location?: string;
+  rating: 1 | 2 | 3 | 4 | 5;
+  title?: string;
+  text: string;
+  date?: string;
+  featured?: boolean;
+  privateEmail?: string;
+}): Promise<string> {
+  if (!db) {
+    throw new Error("Firebase is not configured.");
+  }
+  const name = clampStr(input.name, 120);
+  const displayName = clampStr(input.displayName || name, 120);
+  const dateLabel =
+    clampStr(input.date ?? "", 40) ||
+    new Date().toLocaleDateString("en-US", { month: "short", year: "numeric" });
+  const docPayload: Record<string, unknown> = {
+    name,
+    displayName,
+    type: input.type === "candidate" ? "candidate" : "employer",
+    jobTitle: clampStr(input.jobTitle ?? "", 120),
+    company: clampStr(input.company ?? "", 120),
+    location: clampStr(input.location ?? "", 160),
+    rating: Math.min(5, Math.max(1, Math.round(input.rating))),
+    title: clampStr(input.title ?? "", 120),
+    text: clampStr(input.text, REVIEW_TEXT_MAX),
+    photoUrl: "",
+    photoStoragePath: "",
+    status: "approved",
+    origin: "collected",
+    verified: false,
+    featured: Boolean(input.featured),
+    edited: false,
+    sample: false,
+    date: dateLabel,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  let reviewId = "";
+  try {
+    const created = await addDoc(collection(db, REVIEWS_COL), docPayload);
+    reviewId = created.id;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, REVIEWS_COL);
+  }
+
+  const email = (input.privateEmail ?? "").trim();
+  if (email && reviewId) {
+    try {
+      await setDoc(doc(db, REVIEW_CONTACTS_COL, reviewId), {
+        reviewId,
+        email: clampStr(email, 200),
+        createdAt: serverTimestamp(),
+      });
+    } catch {
+      // Ignore optional email write issue
+    }
+  }
+  return reviewId;
+}
+
+export async function bulkImportReviewsDoc(
+  rows: ReadonlyArray<{
+    name: string;
+    displayName: string;
+    type: ReviewType;
+    jobTitle: string;
+    company: string;
+    rating: 1 | 2 | 3 | 4 | 5;
+    title: string;
+    text: string;
+    date: string;
+  }>,
+): Promise<number> {
+  if (!db || rows.length === 0) return 0;
+  let total = 0;
+  const CHUNK_SIZE = 400;
+  for (let i = 0; i < rows.length; i += CHUNK_SIZE) {
+    const chunk = rows.slice(i, i + CHUNK_SIZE);
+    const batch = writeBatch(db);
+    for (const r of chunk) {
+      const refDoc = doc(collection(db, REVIEWS_COL));
+      batch.set(refDoc, {
+        name: clampStr(r.name, 120),
+        displayName: clampStr(r.displayName || r.name, 120),
+        type: r.type === "candidate" ? "candidate" : "employer",
+        jobTitle: clampStr(r.jobTitle, 120),
+        company: clampStr(r.company, 120),
+        rating: Math.min(5, Math.max(1, Math.round(r.rating))),
+        title: clampStr(r.title, 120),
+        text: clampStr(r.text, REVIEW_TEXT_MAX),
+        photoUrl: "",
+        photoStoragePath: "",
+        status: "approved",
+        origin: "collected",
+        verified: false,
+        featured: false,
+        edited: false,
+        sample: false,
+        date:
+          clampStr(r.date, 40) ||
+          new Date().toLocaleDateString("en-US", { month: "short", year: "numeric" }),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      total += 1;
+    }
+    try {
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, REVIEWS_COL);
+    }
+  }
+  return total;
+}
+
+export async function updateReviewAdminDoc(
+  id: string,
+  fields: Partial<
+    Pick<
+      Review,
+      "status" | "featured" | "edited" | "displayName" | "title" | "text" | "jobTitle" | "company" | "rating" | "type"
+    >
+  >,
+): Promise<void> {
+  if (!db) {
+    throw new Error("Firebase is not configured.");
+  }
+  const payload: Record<string, unknown> = { updatedAt: serverTimestamp() };
+  if (fields.status !== undefined) payload.status = fields.status;
+  if (fields.featured !== undefined) payload.featured = Boolean(fields.featured);
+  if (fields.edited !== undefined) payload.edited = Boolean(fields.edited);
+  if (fields.displayName !== undefined) payload.displayName = clampStr(fields.displayName, 120);
+  if (fields.title !== undefined) payload.title = clampStr(fields.title, 120);
+  if (fields.text !== undefined) payload.text = clampStr(fields.text, REVIEW_TEXT_MAX);
+  if (fields.jobTitle !== undefined) payload.jobTitle = clampStr(fields.jobTitle, 120);
+  if (fields.company !== undefined) payload.company = clampStr(fields.company, 120);
+  if (fields.type !== undefined) payload.type = fields.type === "candidate" ? "candidate" : "employer";
+  if (fields.rating !== undefined) payload.rating = Math.min(5, Math.max(1, Math.round(fields.rating)));
+
+  const path = `${REVIEWS_COL}/${id}`;
+  try {
+    await updateDoc(doc(db, REVIEWS_COL, id), payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteReviewAdminDoc(
+  review: Pick<Review, "id" | "photoStoragePath">,
+): Promise<void> {
+  if (!db) {
+    throw new Error("Firebase is not configured.");
+  }
+  if (review.photoStoragePath && storage) {
+    try {
+      await deleteObject(ref(storage, review.photoStoragePath));
+    } catch {
+      // Ignore missing Storage object during cleanup
+    }
+  }
+  try {
+    await deleteDoc(doc(db, REVIEW_CONTACTS_COL, review.id));
+  } catch {
+    // Contact doc may not exist if reviewer left email blank
+  }
+  const path = `${REVIEWS_COL}/${review.id}`;
+  try {
+    await deleteDoc(doc(db, REVIEWS_COL, review.id));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function deleteAllSampleReviewsDoc(sampleIds: readonly string[]): Promise<number> {
+  if (!db || sampleIds.length === 0) return 0;
+  let count = 0;
+  const CHUNK_SIZE = 400;
+  for (let i = 0; i < sampleIds.length; i += CHUNK_SIZE) {
+    const batch = writeBatch(db);
+    const chunk = sampleIds.slice(i, i + CHUNK_SIZE);
+    for (const id of chunk) {
+      batch.delete(doc(db, REVIEWS_COL, id));
+      count += 1;
+    }
+    try {
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, REVIEWS_COL);
+    }
+  }
+  return count;
 }

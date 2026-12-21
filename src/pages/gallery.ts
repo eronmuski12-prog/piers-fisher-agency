@@ -13,16 +13,12 @@ import { createLightbox } from "../components/lightbox";
 import { initPreloader } from "../components/preloader";
 import { initParallax, initReveal } from "../components/reveal";
 import {
-  renderReviewSnippetCardHtml,
-} from "../components/reviews-ui";
-import {
   createImagePicker,
   galleryItems,
   getImage,
   getImageUrl,
   renderImageHtml,
 } from "../data/images";
-import { reviews } from "../data/reviews";
 import { subscribeSiteImages } from "../lib/firestore-service";
 import type { GalleryCategory, SiteImage } from "../types";
 import { escapeHtml, onReady, qs, qsa } from "../utils/dom";
@@ -130,21 +126,6 @@ function renderGalleryPage(): void {
           <h2 class="section-title">Drag horizontally through recent practice moments.</h2>
         </div>
         ${renderDraggableCarouselHtml(reelPhotos, "gallery-reel")}
-      </div>
-    </section>
-
-    <section class="section">
-      <div class="container">
-        <div class="section-header-row" data-reveal>
-          <div class="section-header">
-            <p class="section-kicker">Client Voices</p>
-            <h2 class="section-title">Feedback behind the photographs.</h2>
-          </div>
-          <a href="reviews.html" class="text-link">Read all reviews &rarr;</a>
-        </div>
-        <div class="reviews-grid">
-          ${reviews.slice(9, 12).map(renderReviewSnippetCardHtml).join("")}
-        </div>
       </div>
     </section>
 

@@ -2,12 +2,14 @@ import {
   CONTACT_EMAIL,
   CONTACT_EMAIL_ARIA_LABEL,
   CONTACT_MAILTO,
+  CONTACT_PHONE_ARIA_LABEL,
+  CONTACT_PHONE_DISPLAY,
+  CONTACT_PHONE_HREF,
+  formatPhoneTelHref,
 } from "../data/contact";
-import { renderImageHtml } from "../data/images";
 import { subscribeSiteContent } from "../lib/firestore-service";
 import { qs } from "../utils/dom";
 import { bindFooterAdminTrigger } from "./admin-auth-modal";
-import { renderFooterReviewSnippetsHtml } from "./reviews-ui";
 
 export function mountFooter(): void {
   const host = qs("#site-footer");
@@ -18,31 +20,13 @@ export function mountFooter(): void {
   const year = new Date().getFullYear();
 
   host.innerHTML = `
-    <section class="footer-photo-band" aria-label="Client review highlights">
-      ${renderImageHtml("sky-6", {
-        className: "footer-photo-bg",
-        sizes: "100vw",
-        widths: [800, 1280, 1920],
-        blurUp: false,
-      })}
-      <div class="footer-photo-scrim" aria-hidden="true"></div>
-      <div class="container footer-review-band-inner">
-        <div class="footer-review-band-head">
-          <span class="page-hero-kicker" style="margin:0;">Client &amp; Candidate Voices</span>
-          <a href="reviews.html" class="text-link" style="color:#49cadc;">Read all reviews &rarr;</a>
-        </div>
-        <div class="footer-review-grid">
-          ${renderFooterReviewSnippetsHtml()}
-        </div>
-      </div>
-    </section>
-
     <footer class="site-footer">
       <div class="container">
         <div class="footer-grid">
           <div class="footer-brand-col">
-            <a href="index.html" class="footer-wordmark footer-logo-link" aria-label="Piers Fisher Agency">
-              <img src="/logo-dark.svg" alt="Piers Fisher Agency" class="footer-logo" height="40" />
+            <a href="/" class="footer-wordmark footer-logo-link" aria-label="Piers Fisher Agency">
+              <img src="/assets/aistudio/logo-light_0f905741.png" alt="Piers Fisher Agency" class="footer-logo footer-logo-light" height="56" />
+              <img src="/assets/aistudio/logo-dark_65e9bd46.png" alt="Piers Fisher Agency" class="footer-logo footer-logo-dark" height="56" />
             </a>
             <p class="footer-tagline">
               Independent executive search and recruitment advisory serving corporate boards,
@@ -51,7 +35,7 @@ export function mountFooter(): void {
             <p class="footer-address">
               <span data-footer-addr-1>450 Park Avenue, Suite 1800</span><br />
               <span data-footer-addr-2>New York, NY 10022</span><br />
-              <a href="tel:+12125550194" data-footer-phone>+1 (212) 555-0194</a><br />
+              <a href="${CONTACT_PHONE_HREF}" data-footer-phone aria-label="${CONTACT_PHONE_ARIA_LABEL}">${CONTACT_PHONE_DISPLAY}</a><br />
               <a href="${CONTACT_MAILTO}" class="email-inline-link" aria-label="${CONTACT_EMAIL_ARIA_LABEL}">${CONTACT_EMAIL}</a>
             </p>
           </div>
@@ -59,22 +43,22 @@ export function mountFooter(): void {
           <div class="footer-col">
             <h2 class="footer-heading">Firm</h2>
             <ul class="footer-list">
-              <li><a href="about.html">About Us</a></li>
-              <li><a href="services.html">Search Services</a></li>
-              <li><a href="gallery.html">Gallery</a></li>
-              <li><a href="reviews.html">Client Reviews</a></li>
-              <li><a href="blog.html">Insights</a></li>
-              <li><a href="contact.html">Contact</a></li>
+              <li><a href="/about">About Us</a></li>
+              <li><a href="/services">Search Services</a></li>
+              <li><a href="/gallery">Gallery</a></li>
+              <li><a href="/reviews">Reviews</a></li>
+              <li><a href="/blog">Insights</a></li>
+              <li><a href="/contact">Contact</a></li>
             </ul>
           </div>
 
           <div class="footer-col">
             <h2 class="footer-heading">Clients &amp; Talent</h2>
             <ul class="footer-list">
-              <li><a href="jobs.html">US Open Roles</a></li>
-              <li><a href="employers.html">Hire With Us</a></li>
-              <li><a href="candidates.html">Candidate Advisory</a></li>
-              <li><a href="services.html#process">Our Process</a></li>
+              <li><a href="/jobs">US Open Roles</a></li>
+              <li><a href="/employers">Hire With Us</a></li>
+              <li><a href="/candidates">Candidate Advisory</a></li>
+              <li><a href="/services#process">Our Process</a></li>
             </ul>
           </div>
 
@@ -98,11 +82,11 @@ export function mountFooter(): void {
         <div class="footer-bottom">
           <p class="footer-copy"><span class="footer-copyright-symbol" data-admin-trigger>&copy;</span> ${year} Piers Fisher Agency LLC. All rights reserved.</p>
           <div class="footer-legal">
-            <a href="privacy.html">Privacy Notice</a>
+            <a href="/privacy">Privacy Notice</a>
             <span aria-hidden="true">·</span>
-            <a href="contact.html">Equal Opportunity Employer</a>
+            <a href="/contact">Equal Opportunity Employer</a>
             <span aria-hidden="true">·</span>
-            <a href="contact.html">Confidentiality Notice</a>
+            <a href="/contact">Confidentiality Notice</a>
           </div>
         </div>
       </div>
@@ -119,9 +103,10 @@ export function mountFooter(): void {
     if (addr1) addr1.textContent = content.contactAddressLine1;
     if (addr2) addr2.textContent = content.contactAddressLine2;
     if (phone) {
-      phone.textContent = content.contactPhone;
-      const digits = content.contactPhone.replace(/[^\d+]/g, "");
-      if (digits) phone.href = `tel:${digits}`;
+      const display = content.contactPhone || CONTACT_PHONE_DISPLAY;
+      phone.textContent = display;
+      phone.href = formatPhoneTelHref(display);
+      phone.setAttribute("aria-label", CONTACT_PHONE_ARIA_LABEL);
     }
     if (intl) intl.textContent = content.internationalCountries;
   });

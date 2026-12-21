@@ -13,15 +13,14 @@ import { mountHeader } from "../components/header";
 import { initPreloader } from "../components/preloader";
 import { initParallax, initReveal } from "../components/reveal";
 import {
-  renderReviewSnippetCardHtml,
-} from "../components/reviews-ui";
-import {
   CONTACT_EMAIL,
   CONTACT_EMAIL_ARIA_LABEL,
   CONTACT_MAILTO,
+  CONTACT_PHONE_ARIA_LABEL,
+  CONTACT_PHONE_DISPLAY,
+  CONTACT_PHONE_HREF,
 } from "../data/contact";
 import { createImagePicker, renderImageHtml } from "../data/images";
-import { reviews } from "../data/reviews";
 import { getReadableFirebaseError, isFirebaseConfigured } from "../lib/firebase";
 import { submitMessageDoc } from "../lib/firestore-service";
 import { escapeHtml, onReady, qs } from "../utils/dom";
@@ -138,12 +137,6 @@ function renderEmployersPage(): void {
     })
     .join("");
 
-  const employerReviewsHtml = reviews
-    .filter((r) => r.type === "employer")
-    .slice(0, 3)
-    .map(renderReviewSnippetCardHtml)
-    .join("");
-
   root.innerHTML = `
     <section class="page-hero">
       ${renderImageHtml(heroBg.id, {
@@ -229,24 +222,9 @@ function renderEmployersPage(): void {
             <p class="section-kicker">Search Execution Archive</p>
             <h2 class="section-title">Boardrooms, briefings, and accepted offers.</h2>
           </div>
-          <a href="gallery.html" class="text-link">Full gallery &rarr;</a>
+          <a href="/gallery" class="text-link">Full gallery &rarr;</a>
         </div>
         ${renderMosaicWallHtml(mosaic, ["boardrooms", "handshakes", "whiteboards", "coworkingSpaces", "conferences", "training", "mentoring"], "employers-mosaic")}
-      </div>
-    </section>
-
-    <section class="section section-alt">
-      <div class="container">
-        <div class="section-header-row" data-reveal>
-          <div class="section-header">
-            <p class="section-kicker">Employer Perspectives</p>
-            <h2 class="section-title">Verified feedback from hiring boards and CEOs.</h2>
-          </div>
-          <a href="reviews.html" class="text-link">Read all reviews &rarr;</a>
-        </div>
-        <div class="reviews-grid">
-          ${employerReviewsHtml}
-        </div>
       </div>
     </section>
 
@@ -333,7 +311,8 @@ function renderEmployersPage(): void {
               <button type="submit" class="btn btn-primary btn-full">Submit Hiring Request</button>
             </div>
             <p class="form-email-note">
-              By submitting, you agree to our <a href="privacy.html">Privacy Notice</a>.
+              By submitting, you agree to our <a href="/privacy">Privacy Notice</a>.
+              Prefer to call? <a href="${CONTACT_PHONE_HREF}" aria-label="${CONTACT_PHONE_ARIA_LABEL}">${CONTACT_PHONE_DISPLAY}</a>.
               Prefer email? Write to <a href="${CONTACT_MAILTO}" aria-label="${CONTACT_EMAIL_ARIA_LABEL}">${CONTACT_EMAIL}</a>.
             </p>
             <div class="form-status" data-form-status role="status" aria-live="polite" hidden></div>

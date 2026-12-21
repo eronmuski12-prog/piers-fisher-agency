@@ -10,10 +10,9 @@ import { mountFooter } from "../components/footer";
 import { mountHeader } from "../components/header";
 import { initPreloader } from "../components/preloader";
 import { initParallax, initReveal } from "../components/reveal";
-import { renderReviewSnippetCardHtml } from "../components/reviews-ui";
 import { createImagePicker, getImage, renderImageHtml } from "../data/images";
-import { reviews } from "../data/reviews";
 import { firmValues, teamMembers, timelineEntries } from "../data/team";
+import { subscribeSiteContent } from "../lib/firestore-service";
 import { escapeHtml, onReady, qs } from "../utils/dom";
 
 function renderAboutPage(): void {
@@ -118,7 +117,7 @@ function renderAboutPage(): void {
       <div class="container page-hero-content">
         <p class="page-hero-kicker">About Piers Fisher Agency</p>
         <h1 class="page-hero-title">Independent counsel for decisive leadership hires.</h1>
-        <p class="page-hero-sub">
+        <p class="page-hero-sub" data-about-hero-sub>
           Since 2009, our partners have helped US boards, founders, and executive teams appoint
           leaders who endure well beyond the first hundred days.
         </p>
@@ -153,7 +152,7 @@ function renderAboutPage(): void {
             <span>${escapeHtml(founder.location)}</span>
           </div>
           <div style="margin-top:0.5rem;">
-            <a href="contact.html" class="btn btn-primary">Connect With Piers</a>
+            <a href="/contact" class="btn btn-primary">Connect With Piers</a>
           </div>
         </div>
       </div>
@@ -224,22 +223,21 @@ function renderAboutPage(): void {
         ${renderMosaicWallHtml(mosaic, ["boardrooms", "coworkingSpaces", "interviews", "handshakes", "conferences", "mentoring", "training"], "about-mosaic")}
       </div>
     </section>
-
-    <section class="section section-alt">
-      <div class="container">
-        <div class="section-header-row">
-          <div class="section-header">
-            <p class="section-kicker">Client Reviews</p>
-            <h2 class="section-title">What clients say about working with our partners.</h2>
-          </div>
-          <a href="reviews.html" class="text-link">Read all reviews &rarr;</a>
-        </div>
-        <div class="reviews-grid">
-          ${reviews.slice(3, 6).map(renderReviewSnippetCardHtml).join("")}
-        </div>
-      </div>
-    </section>
   `;
+
+  subscribeSiteContent((content) => {
+    const year = content.foundedYear || "2009";
+    const total = (Number(content.totalPlacementsCount) || 2400).toLocaleString("en-US");
+    const heroSub = root.querySelector<HTMLElement>("[data-about-hero-sub]");
+    if (heroSub) {
+      heroSub.textContent = `Since ${year}, our partners have helped US boards, founders, and executive teams appoint leaders who endure well beyond the first hundred days.`;
+    }
+    const timelineSteps = root.querySelectorAll<HTMLElement>("[data-sticky-step]");
+    const firstYearEl = timelineSteps[0]?.querySelector<HTMLElement>(".timeline-year");
+    if (firstYearEl) firstYearEl.textContent = year;
+    const lastStepTitle = timelineSteps[timelineSteps.length - 1]?.querySelector<HTMLElement>("h3");
+    if (lastStepTitle) lastStepTitle.textContent = `Over ${total} US Placements`;
+  });
 }
 
 onReady(() => {

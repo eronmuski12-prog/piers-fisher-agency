@@ -12,16 +12,17 @@ import { mountHeader } from "../components/header";
 import { createModal } from "../components/modal";
 import { initPreloader } from "../components/preloader";
 import { initParallax, initReveal } from "../components/reveal";
-import { renderReviewSnippetCardHtml } from "../components/reviews-ui";
 import {
   CONTACT_EMAIL,
   CONTACT_EMAIL_ARIA_LABEL,
   CONTACT_MAILTO,
+  CONTACT_PHONE_ARIA_LABEL,
+  CONTACT_PHONE_DISPLAY,
+  CONTACT_PHONE_HREF,
   getJobApplicationMailto,
 } from "../data/contact";
 import { createImagePicker, getImage, renderImageHtml } from "../data/images";
 import { jobs as fallbackJobs, jobTypes, usIndustries } from "../data/jobs";
-import { reviews } from "../data/reviews";
 import {
   getMergedTickerItems,
   subscribePlacements,
@@ -152,7 +153,7 @@ function renderJobCard(job: Job, index: number, jobSiteImages: readonly SiteImag
             ? `
             ${job.filledNote ? `<p class="meta-line" style="margin-bottom:0.35rem;">${escapeHtml(job.filledNote)}</p>` : ""}
             <div class="job-card-actions">
-              <a href="jobs.html?industry=${encodeURIComponent(job.industry)}" class="text-link" data-similar-industry="${escapeHtml(job.industry)}">See similar open roles &rarr;</a>
+              <a href="/jobs?industry=${encodeURIComponent(job.industry)}" class="text-link" data-similar-industry="${escapeHtml(job.industry)}">See similar open roles &rarr;</a>
               <div class="job-card-btn-group">
                 <button type="button" class="btn btn-outline btn-sm" data-open-job="${escapeHtml(job.id)}">Details</button>
                 <button type="button" class="btn btn-outline btn-sm" disabled aria-disabled="true">Position filled</button>
@@ -200,12 +201,6 @@ function renderJobsPage(): void {
     ["onboarding", "teamCelebrations", "networkingEvents", "videoCalls", "remoteWork", "workshops"],
     6,
   );
-
-  const sidebarReviewsHtml = reviews
-    .filter((r) => r.type === "candidate")
-    .slice(0, 3)
-    .map(renderReviewSnippetCardHtml)
-    .join("");
 
   const state: JobFilterState = parseJobFilterState(window.location.search);
   let visibleCount = PAGE_SIZE;
@@ -309,7 +304,7 @@ function renderJobsPage(): void {
             </div>
           </div>
 
-          <aside class="jobs-sidebar" aria-label="Candidate reviews and private registration">
+          <aside class="jobs-sidebar" aria-label="Private registration and partner advisory">
             <div class="sidebar-photo-card" data-reveal="clip">
               ${renderImageHtml(sidebarPhoto1.id, {
                 sizes: "310px",
@@ -318,12 +313,10 @@ function renderJobsPage(): void {
               })}
               <div class="sidebar-photo-overlay">
                 <p class="page-hero-kicker" style="margin:0;">Confidential Profile</p>
-                <h3 style="color:#f8f6f2;font-size:1.25rem;margin:0;">Don&rsquo;t see the right seat?</h3>
-                <a href="candidates.html#apply-section" class="btn btn-gold btn-sm" style="align-self:flex-start;margin-top:0.25rem;">Register Profile</a>
+                <h3 style="color:var(--text-on-dark);font-size:1.25rem;margin:0;">Don&rsquo;t see the right seat?</h3>
+                <a href="/candidates#apply-section" class="btn btn-gold btn-sm" style="align-self:flex-start;margin-top:0.25rem;">Register Profile</a>
               </div>
             </div>
-
-            ${sidebarReviewsHtml}
 
             <div class="sidebar-photo-card" data-reveal="clip">
               ${renderImageHtml(sidebarPhoto2.id, {
@@ -332,9 +325,9 @@ function renderJobsPage(): void {
                 blurUp: false,
               })}
               <div class="sidebar-photo-overlay">
-                <p class="page-hero-kicker" style="margin:0;">Verified Feedback</p>
-                <h3 style="color:#f8f6f2;font-size:1.2rem;margin:0;">Read all ${reviews.length} client &amp; candidate reviews</h3>
-                <a href="reviews.html" class="btn btn-outline-light btn-sm" style="align-self:flex-start;margin-top:0.25rem;">Read all reviews</a>
+                <p class="page-hero-kicker" style="margin:0;">Working With Us</p>
+                <h3 style="color:var(--text-on-dark);font-size:1.2rem;margin:0;">Explore our dedicated reviews page</h3>
+                <a href="/reviews" class="btn btn-outline-light btn-sm" style="align-self:flex-start;margin-top:0.25rem;">Visit Reviews</a>
               </div>
             </div>
           </aside>
@@ -354,7 +347,8 @@ function renderJobsPage(): void {
         <p class="page-hero-kicker">Hiring a Leader?</p>
         <h2 class="parallax-title">Place a confidential brief with our US sector partners.</h2>
         <div class="hero-ctas" style="justify-content:center;">
-          <a href="employers.html#hiring-form" class="btn btn-gold">Start a Search</a>
+          <a href="/employers#hiring-form" class="btn btn-gold">Start a Search</a>
+          <a href="${CONTACT_PHONE_HREF}" class="btn btn-outline-light" aria-label="${CONTACT_PHONE_ARIA_LABEL}">${CONTACT_PHONE_DISPLAY}</a>
           <a href="${CONTACT_MAILTO}" class="btn btn-outline-light" aria-label="${CONTACT_EMAIL_ARIA_LABEL}">Email us</a>
         </div>
       </div>
@@ -473,19 +467,19 @@ function renderJobsPage(): void {
         ${
           isOpen
             ? `<div class="job-card-btn-group" style="gap:0.75rem;flex-wrap:wrap;">
-                <a href="candidates.html?mode=job&jobId=${encodeURIComponent(job.id)}#apply-section" class="btn btn-primary">Apply for This Position &rarr;</a>
+                <a href="/candidates?mode=job&jobId=${encodeURIComponent(job.id)}#apply-section" class="btn btn-primary">Apply for This Position &rarr;</a>
                 <a href="${getJobApplicationMailto(job.title)}" class="btn btn-outline" aria-label="${CONTACT_EMAIL_ARIA_LABEL}">Apply by email</a>
               </div>
               <p class="form-email-note" style="margin-top:0.85rem;">
                 Prefer email? Write to <a href="${getJobApplicationMailto(job.title)}" aria-label="${CONTACT_EMAIL_ARIA_LABEL}">${CONTACT_EMAIL}</a>.
-                Protected under our <a href="privacy.html">Privacy Notice</a>.
+                Protected under our <a href="/privacy">Privacy Notice</a>.
               </p>`
             : `<div class="job-card-btn-group" style="gap:0.75rem;flex-wrap:wrap;">
                 <button type="button" class="btn btn-outline" disabled aria-disabled="true">${status === "filled" ? "Position filled" : status === "on_hold" ? "Search on hold" : "Position closed"}</button>
-                <a href="jobs.html?industry=${encodeURIComponent(job.industry)}" class="btn btn-primary" data-modal-similar="${escapeHtml(job.industry)}">See similar open roles &rarr;</a>
+                <a href="/jobs?industry=${encodeURIComponent(job.industry)}" class="btn btn-primary" data-modal-similar="${escapeHtml(job.industry)}">See similar open roles &rarr;</a>
               </div>
               <p class="form-email-note" style="margin-top:0.85rem;">
-                Explore similar roles or <a href="candidates.html#apply-section">share a confidential profile</a> for upcoming mandates.
+                Explore similar roles or <a href="/candidates#apply-section">share a confidential profile</a> for upcoming mandates.
               </p>`
         }
       </div>

@@ -12,16 +12,15 @@ import { mountHeader } from "../components/header";
 import { initPreloader } from "../components/preloader";
 import { initParallax, initReveal } from "../components/reveal";
 import {
-  renderReviewSnippetCardHtml,
-} from "../components/reviews-ui";
-import {
   CONTACT_EMAIL,
   CONTACT_EMAIL_ARIA_LABEL,
   CONTACT_MAILTO,
+  CONTACT_PHONE_ARIA_LABEL,
+  CONTACT_PHONE_DISPLAY,
+  CONTACT_PHONE_HREF,
 } from "../data/contact";
 import { contactFaqs } from "../data/faqs";
 import { createImagePicker, renderImageHtml } from "../data/images";
-import { reviews } from "../data/reviews";
 import { getReadableFirebaseError, isFirebaseConfigured } from "../lib/firebase";
 import { submitMessageDoc, subscribeSiteContent } from "../lib/firestore-service";
 import { onReady, qs } from "../utils/dom";
@@ -78,7 +77,7 @@ function renderContactPage(): void {
               Monday – Friday &middot; 8:00 AM – 6:30 PM ET
             </p>
             <div class="meta-line meta-line-light">
-              <a href="tel:+12125550194">+1 (212) 555-0194</a>
+              <a href="${CONTACT_PHONE_HREF}" aria-label="${CONTACT_PHONE_ARIA_LABEL}">${CONTACT_PHONE_DISPLAY}</a>
               <span aria-hidden="true">&middot;</span>
               <a href="${CONTACT_MAILTO}" class="email-inline-link" aria-label="${CONTACT_EMAIL_ARIA_LABEL}">${CONTACT_EMAIL}</a>
             </div>
@@ -96,8 +95,44 @@ function renderContactPage(): void {
               <a href="${CONTACT_MAILTO}" class="email-callout-address" aria-label="${CONTACT_EMAIL_ARIA_LABEL}">${CONTACT_EMAIL}</a>
             </div>
             <div class="email-callout-actions">
-              <button type="button" class="btn btn-outline btn-sm copy-email-btn" data-copy-email>Copy email</button>
-              <span class="copy-email-status" data-copy-status role="status" aria-live="polite" hidden>Copied</span>
+              <button
+                type="button"
+                class="copy-email-btn"
+                data-copy-email
+                aria-label="Copy email address"
+                title="Copy email"
+              >
+                <svg
+                  class="copy-icon copy-icon-copy"
+                  width="20"
+                  height="20"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <rect x="9" y="9" width="11" height="11" rx="2.5"></rect>
+                  <path d="M7.5 15h-1A2.5 2.5 0 0 1 4 12.5v-6A2.5 2.5 0 0 1 6.5 4h6A2.5 2.5 0 0 1 15 6.5v1"></path>
+                </svg>
+                <svg
+                  class="copy-icon copy-icon-check"
+                  width="20"
+                  height="20"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <polyline points="20 6 9 17 4 12"></polyline>
+                </svg>
+              </button>
+              <span class="sr-only" data-copy-status role="status" aria-live="polite"></span>
             </div>
           </div>
 
@@ -146,7 +181,7 @@ function renderContactPage(): void {
               <button type="submit" class="btn btn-primary btn-full">Send Inquiry</button>
             </div>
             <p class="form-email-note">
-              By submitting, you agree to our <a href="privacy.html">Privacy Notice</a>.
+              By submitting, you agree to our <a href="/privacy">Privacy Notice</a>.
               Or email us at <a href="${CONTACT_MAILTO}" aria-label="${CONTACT_EMAIL_ARIA_LABEL}">${CONTACT_EMAIL}</a>.
             </p>
             <div class="form-status" data-form-status role="status" aria-live="polite" hidden></div>
@@ -217,21 +252,6 @@ function renderContactPage(): void {
         ${renderMosaicWallHtml(officeMosaic, ["boardrooms", "coworkingSpaces", "skylines", "interviews", "handshakes", "mentoring", "conferences"], "contact-mosaic")}
       </div>
     </section>
-
-    <section class="section">
-      <div class="container">
-        <div class="section-header-row" data-reveal>
-          <div class="section-header">
-            <p class="section-kicker">Client Reviews</p>
-            <h2 class="section-title">Trusted across every major US market.</h2>
-          </div>
-          <a href="reviews.html" class="text-link">Read all reviews &rarr;</a>
-        </div>
-        <div class="reviews-grid">
-          ${reviews.slice(16, 19).map(renderReviewSnippetCardHtml).join("")}
-        </div>
-      </div>
-    </section>
   `;
 
   initAccordions(root);
@@ -241,7 +261,11 @@ function renderContactPage(): void {
   let copyTimer = 0;
   copyBtn?.addEventListener("click", async () => {
     try {
-      await navigator.clipboard.writeText(CONTACT_EMAIL);
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(CONTACT_EMAIL);
+      } else {
+        throw new Error("Clipboard API unavailable");
+      }
     } catch {
       const temp = document.createElement("textarea");
       temp.value = CONTACT_EMAIL;
@@ -253,14 +277,22 @@ function renderContactPage(): void {
       document.execCommand("copy");
       temp.remove();
     }
+    copyBtn.classList.add("is-copied");
+    copyBtn.title = "Copied";
     if (copyStatus) {
-      copyStatus.hidden = false;
-      copyStatus.textContent = "Copied";
-      window.clearTimeout(copyTimer);
-      copyTimer = window.setTimeout(() => {
-        copyStatus.hidden = true;
-      }, 2400);
+      copyStatus.textContent = "";
+      window.requestAnimationFrame(() => {
+        copyStatus.textContent = "Email address copied";
+      });
     }
+    window.clearTimeout(copyTimer);
+    copyTimer = window.setTimeout(() => {
+      copyBtn.classList.remove("is-copied");
+      copyBtn.title = "Copy email";
+      if (copyStatus) {
+        copyStatus.textContent = "";
+      }
+    }, 2000);
   });
 
   const faqHost = qs<HTMLElement>("[data-contact-faq-host]");

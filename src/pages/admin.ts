@@ -3,7 +3,14 @@ import { onAuthStateChanged, signOut, type User } from "firebase/auth";
 import { startInactivitySignOut } from "../components/admin-auth-modal";
 import { CONTACT_EMAIL } from "../data/contact";
 import { usIndustries, jobTypes } from "../data/jobs";
-import { reviews as localReviews } from "../data/reviews";
+import {
+  getInitialsAvatarColor,
+  getReviewInitials,
+  parseReviewImportCsv,
+  parseReviewImportJson,
+  REVIEW_TEXT_MAX,
+  type ParsedReviewImportRow,
+} from "../data/reviews";
 import { DEFAULT_SITE_CONTENT } from "../data/site-defaults";
 import {
   auth,
@@ -11,18 +18,22 @@ import {
   isFirebaseConfigured,
 } from "../lib/firebase";
 import {
+  addAdminReviewDoc,
   addPlacementDoc,
   addSiteImageDoc,
   archiveJobDoc,
   bulkAddSiteImagesDoc,
   bulkDeleteJobsDoc,
   bulkDeleteSiteImagesDoc,
+  bulkImportReviewsDoc,
   bulkSetSiteImagesActiveDoc,
   bulkUpdateJobsDoc,
+  deleteAllSampleReviewsDoc,
   deleteApplicationDoc,
   deleteJobDoc,
   deleteMessageDoc,
   deletePlacementDoc,
+  deleteReviewAdminDoc,
   deleteSiteImageDoc,
   getAdminResumeDownloadUrl,
   logAuditEvent,
@@ -33,14 +44,17 @@ import {
   SITE_IMAGE_CATEGORIES,
   SITE_IMAGE_PLACEMENTS,
   subscribeAllJobs,
+  subscribeAllReviewsAdmin,
   subscribeApplications,
   subscribeAuditLogs,
   subscribeMessages,
   subscribePlacements,
+  subscribeReviewContactsAdmin,
   subscribeSiteContent,
   subscribeSiteImages,
   updateApplicationFields,
   updateMessageFields,
+  updateReviewAdminDoc,
   updateSiteImageDoc,
   uploadSiteImageFile,
   verifyAdminAccess,
@@ -60,7 +74,8 @@ import type {
   MessageRecord,
   PlacementRecord,
   Review,
-  ReviewSource,
+  ReviewContact,
+  ReviewStatus,
   ReviewType,
   SiteContentDoc,
   SiteImage,
@@ -80,6 +95,7 @@ type AdminTab =
   | "jobs"
   | "applications"
   | "messages"
+  | "reviews"
   | "placements"
   | "images"
   | "content"
@@ -139,7 +155,10 @@ type AdminDialogState =
   | { kind: "editImage"; image: SiteImage }
   | { kind: "deleteImage"; image: SiteImage }
   | { kind: "bulkDeleteImages"; images: SiteImage[] }
-  | { kind: "jobImagePicker" };
+  | { kind: "jobImagePicker" }
+  | { kind: "editReview"; review: Review }
+  | { kind: "deleteReview"; review: Review }
+  | { kind: "deleteSampleReviews"; sampleIds: string[] };
 
 interface AdminState {
   tab: AdminTab;
@@ -147,6 +166,8 @@ interface AdminState {
   jobs: Job[];
   applications: JobApplicationRecord[];
   messages: MessageRecord[];
+  reviews: Review[];
+  reviewContacts: Record<string, ReviewContact>;
   placements: PlacementRecord[];
   siteImages: SiteImage[];
   auditLogs: AuditLogEntry[];
@@ -158,6 +179,11 @@ interface AdminState {
   appJobFilter: string;
   appStatusFilter: string;
   msgTypeFilter: "all" | "contact" | "employerHiring";
+  reviewSubTab: ReviewStatus;
+  reviewSearch: string;
+  reviewImportRows: ParsedReviewImportRow[];
+  reviewImportError: string;
+  reviewImportPermission: boolean;
   jobSearch: string;
   jobSubTab: JobSubTab;
   selectedJobIds: string[];
@@ -183,6 +209,8 @@ const state: AdminState = {
   jobs: [],
   applications: [],
   messages: [],
+  reviews: [],
+  reviewContacts: {},
   placements: [],
   siteImages: [],
   auditLogs: [],
@@ -194,6 +222,11 @@ const state: AdminState = {
   appJobFilter: "",
   appStatusFilter: "",
   msgTypeFilter: "all",
+  reviewSubTab: "pending",
+  reviewSearch: "",
+  reviewImportRows: [],
+  reviewImportError: "",
+  reviewImportPermission: false,
   jobSearch: "",
   jobSubTab: "open",
   selectedJobIds: [],
@@ -462,7 +495,7 @@ function renderUnconfiguredState(root: HTMLElement): void {
         </p>
         <p class="meta-line">See the <strong>SETUP</strong> section in <code>README.md</code> for step-by-step instructions.</p>
         <div style="display:flex;gap:0.75rem;flex-wrap:wrap;justify-content:center;margin-top:0.5rem;">
-          <a href="index.html" class="btn btn-primary btn-sm">Return to website</a>
+          <a href="/" class="btn btn-primary btn-sm">Return to website</a>
           <button type="button" class="btn btn-outline btn-sm" id="guard-theme-toggle">Toggle theme</button>
         </div>
       </div>
@@ -1555,9 +1588,250 @@ function renderPlacementsTab(): string {
   `;
 }
 
+function renderReviewsTab(): string {
+  const pendingCount = state.reviews.filter((r) => r.status === "pending").length;
+  const approvedCount = state.reviews.filter((r) => r.status === "approved").length;
+  const rejectedCount = state.reviews.filter((r) => r.status === "rejected").length;
+  const sampleCount = state.reviews.filter((r) => r.sample === true).length;
+
+  const q = state.reviewSearch.trim().toLowerCase();
+  const visible = state.reviews.filter((r) => {
+    if (r.status !== state.reviewSubTab) return false;
+    if (q) {
+      const hay = `${r.displayName} ${r.name} ${r.jobTitle ?? ""} ${r.company ?? ""} ${r.title ?? ""} ${r.text}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  const validImportCount = state.reviewImportRows.filter((r) => r.valid).length;
+
+  const reviewCardsHtml =
+    visible.length === 0
+      ? `<p class="admin-empty-copy">No ${escapeHtml(state.reviewSubTab)} reviews match your current view.</p>`
+      : `<div class="admin-reviews-grid">
+          ${visible
+            .map((r) => {
+              const contact = state.reviewContacts[r.id];
+              const display = r.displayName || r.name;
+              const safePhoto = r.photoUrl ? sanitizeExternalUrl(r.photoUrl) : "";
+              const avatarHtml = safePhoto
+                ? `<img src="${escapeHtml(safePhoto)}" alt="${escapeHtml(display)}" class="admin-review-avatar" />`
+                : `<span class="admin-review-avatar admin-review-initials" style="background:${getInitialsAvatarColor(display)}" aria-hidden="true">${escapeHtml(getReviewInitials(display))}</span>`;
+              const stars = `${"&#9733;".repeat(r.rating)}${"&#9734;".repeat(Math.max(0, 5 - r.rating))}`;
+              const mailHref = contact?.email
+                ? `mailto:${encodeURIComponent(contact.email)}?subject=${encodeURIComponent("Thank you for your review of Piers Fisher Agency")}`
+                : "";
+              const metaLine = [r.jobTitle || r.role, r.company, r.date].filter(Boolean).join(" · ");
+              return `
+                <article class="admin-review-card${r.featured ? " is-featured" : ""}">
+                  <div class="admin-review-card-head">
+                    <div class="admin-review-identity">
+                      ${avatarHtml}
+                      <div>
+                        <strong>${escapeHtml(display)}</strong>
+                        ${r.name && r.name !== display ? `<span class="meta-line" style="display:block;">Internal: ${escapeHtml(r.name)}</span>` : ""}
+                        ${metaLine ? `<span class="meta-line" style="display:block;">${escapeHtml(metaLine)}</span>` : ""}
+                      </div>
+                    </div>
+                    <div class="admin-review-badges">
+                      <span class="admin-tag">${r.type === "candidate" ? "Candidate" : "Employer"}</span>
+                      <span class="admin-tag">${r.origin === "website" ? "Website" : "Collected"}</span>
+                      ${r.verified ? `<span class="admin-tag is-verified">Verified</span>` : ""}
+                      ${r.featured ? `<span class="admin-tag is-featured">Featured</span>` : ""}
+                      ${r.edited ? `<span class="admin-tag">Edited</span>` : ""}
+                      ${r.sample ? `<span class="admin-tag is-warn">Sample</span>` : ""}
+                    </div>
+                  </div>
+                  <div class="admin-review-stars" aria-label="${r.rating} out of 5 stars">${stars}</div>
+                  ${r.title ? `<h4 class="admin-review-title">${escapeHtml(r.title)}</h4>` : ""}
+                  <p class="admin-review-body">${escapeHtml(r.text)}</p>
+                  ${
+                    contact?.email
+                      ? `<p class="meta-line admin-review-contact">Private email: <strong>${escapeHtml(contact.email)}</strong></p>`
+                      : ""
+                  }
+                  <div class="admin-review-actions">
+                    ${r.status !== "approved" ? `<button type="button" class="btn btn-primary btn-xs" data-rev-status="approved" data-rev-id="${escapeHtml(r.id)}">Approve</button>` : ""}
+                    ${r.status !== "rejected" ? `<button type="button" class="btn btn-outline btn-xs" data-rev-status="rejected" data-rev-id="${escapeHtml(r.id)}">Reject</button>` : ""}
+                    <button type="button" class="btn btn-outline btn-xs" data-rev-edit="${escapeHtml(r.id)}">Edit</button>
+                    <button type="button" class="btn btn-outline btn-xs" data-rev-feature="${escapeHtml(r.id)}">${r.featured ? "Unfeature" : "Feature"}</button>
+                    ${mailHref ? `<a href="${mailHref}" class="btn btn-outline btn-xs">Reply by email</a>` : ""}
+                    <button type="button" class="btn btn-danger btn-xs" data-rev-delete="${escapeHtml(r.id)}">Delete</button>
+                  </div>
+                </article>`;
+            })
+            .join("")}
+        </div>`;
+
+  const importPreviewHtml =
+    state.reviewImportRows.length === 0
+      ? ""
+      : `
+        <div class="admin-import-preview">
+          <p class="meta-line" style="margin:0 0 0.65rem;">
+            Previewing <strong>${state.reviewImportRows.length}</strong> row(s): <strong>${validImportCount}</strong> valid,
+            <strong>${state.reviewImportRows.length - validImportCount}</strong> with errors.
+          </p>
+          <div class="admin-table-wrap">
+            <table class="admin-table">
+              <thead>
+                <tr>
+                  <th>Row</th>
+                  <th>Status</th>
+                  <th>Name</th>
+                  <th>Type</th>
+                  <th>Rating</th>
+                  <th>Summary / Error</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${state.reviewImportRows
+                  .slice(0, 50)
+                  .map(
+                    (row) => `
+                  <tr>
+                    <td class="tabular">${row.rowNumber}</td>
+                    <td>${row.valid ? '<span class="admin-tag is-verified">Valid</span>' : '<span class="admin-tag is-warn">Error</span>'}</td>
+                    <td>${escapeHtml(row.data.name || "—")}</td>
+                    <td>${escapeHtml(row.data.type)}</td>
+                    <td class="tabular">${row.data.rating}&#9733;</td>
+                    <td>${escapeHtml(row.valid ? (row.data.title || row.data.text.slice(0, 64)) : row.error)}</td>
+                  </tr>`,
+                  )
+                  .join("")}
+              </tbody>
+            </table>
+          </div>
+          ${state.reviewImportRows.length > 50 ? `<p class="meta-line" style="margin:0.5rem 0 0;">Showing first 50 of ${state.reviewImportRows.length} rows.</p>` : ""}
+          <label class="app-check-card" style="margin-top:0.75rem;">
+            <input type="checkbox" id="rev-import-permission"${state.reviewImportPermission ? " checked" : ""} />
+            <span>I confirm we have written permission from every reviewer in this batch to publish their review on Piers Fisher Agency.</span>
+          </label>
+          <div class="admin-head-actions" style="margin-top:0.75rem;">
+            <button type="button" class="btn btn-primary btn-sm" id="rev-import-commit-btn"${validImportCount === 0 || !state.reviewImportPermission ? " disabled" : ""}>Import ${validImportCount} valid review${validImportCount === 1 ? "" : "s"}</button>
+            <button type="button" class="btn btn-outline btn-sm" id="rev-import-clear-btn">Clear preview</button>
+          </div>
+        </div>
+      `;
+
+  return `
+    <div class="admin-section-head">
+      <div>
+        <h2>Reviews Manager</h2>
+        <p class="meta-line">Moderate website submissions, add collected client feedback, and manage what appears on /reviews.</p>
+      </div>
+      <div class="admin-head-actions">
+        <button type="button" class="btn btn-outline btn-sm" id="export-reviews-csv">Export CSV</button>
+        ${sampleCount > 0 ? `<button type="button" class="btn btn-danger btn-sm" id="delete-sample-reviews-btn">Delete all sample reviews (${sampleCount})</button>` : ""}
+      </div>
+    </div>
+
+    <div class="admin-subtabs" role="tablist" aria-label="Review status filter">
+      <button type="button" role="tab" aria-selected="${state.reviewSubTab === "pending"}" class="admin-subtab${state.reviewSubTab === "pending" ? " is-active" : ""}" data-rev-tab="pending">Pending (${pendingCount})</button>
+      <button type="button" role="tab" aria-selected="${state.reviewSubTab === "approved"}" class="admin-subtab${state.reviewSubTab === "approved" ? " is-active" : ""}" data-rev-tab="approved">Approved (${approvedCount})</button>
+      <button type="button" role="tab" aria-selected="${state.reviewSubTab === "rejected"}" class="admin-subtab${state.reviewSubTab === "rejected" ? " is-active" : ""}" data-rev-tab="rejected">Rejected (${rejectedCount})</button>
+    </div>
+
+    <div class="admin-toolbar" style="margin:0.85rem 0 1rem;">
+      <input id="admin-review-search" class="form-input" type="search" placeholder="Search reviewer, company, title, or text..." value="${escapeHtml(state.reviewSearch)}" />
+    </div>
+
+    ${reviewCardsHtml}
+
+    <div class="admin-two-col" style="margin-top:1.75rem;">
+      <form id="admin-add-review-form" class="admin-card admin-form">
+        <h3>Add Review Manually</h3>
+        <p class="meta-line" style="margin:0 0 0.5rem;">Saves as approved, marked <strong>Collected</strong> (not website-verified). Private email is stored only in the admin-only contacts collection.</p>
+        <div class="form-grid form-grid-2">
+          <div class="form-field">
+            <label class="form-label" for="rv-name">Full Name *</label>
+            <input id="rv-name" name="name" class="form-input" required maxlength="120" />
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="rv-display">Display Name (optional)</label>
+            <input id="rv-display" name="displayName" class="form-input" maxlength="120" placeholder="Defaults to full name" />
+          </div>
+        </div>
+        <div class="form-grid form-grid-2">
+          <div class="form-field">
+            <label class="form-label" for="rv-role">Job Title</label>
+            <input id="rv-role" name="jobTitle" class="form-input" maxlength="120" />
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="rv-company">Company</label>
+            <input id="rv-company" name="company" class="form-input" maxlength="120" />
+          </div>
+        </div>
+        <div class="form-grid form-grid-3">
+          <div class="form-field">
+            <label class="form-label" for="rv-type">Type</label>
+            <select id="rv-type" name="type" class="form-select">
+              <option value="employer">Employer</option>
+              <option value="candidate">Candidate</option>
+            </select>
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="rv-rating">Rating</label>
+            <select id="rv-rating" name="rating" class="form-select">
+              <option value="5">5 stars</option>
+              <option value="4">4 stars</option>
+              <option value="3">3 stars</option>
+              <option value="2">2 stars</option>
+              <option value="1">1 star</option>
+            </select>
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="rv-date">Date Label</label>
+            <input id="rv-date" name="date" class="form-input" maxlength="40" placeholder="Dec 2026" />
+          </div>
+        </div>
+        <div class="form-grid form-grid-2">
+          <div class="form-field">
+            <label class="form-label" for="rv-title">Review Title (optional)</label>
+            <input id="rv-title" name="title" class="form-input" maxlength="120" />
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="rv-email">Private Email (optional)</label>
+            <input id="rv-email" name="privateEmail" type="email" class="form-input" maxlength="200" />
+          </div>
+        </div>
+        <div class="form-field">
+          <label class="form-label" for="rv-text">Review Text *</label>
+          <textarea id="rv-text" name="text" rows="4" class="form-textarea" required minlength="10" maxlength="${REVIEW_TEXT_MAX}"></textarea>
+        </div>
+        <label class="app-check-card">
+          <input type="checkbox" name="featured" />
+          <span>Feature this review near the top of /reviews</span>
+        </label>
+        <label class="app-check-card">
+          <input type="checkbox" name="permissionConfirmed" required />
+          <span>I have the reviewer&rsquo;s permission to publish this *</span>
+        </label>
+        <button type="submit" class="btn btn-primary btn-sm" id="rv-add-btn">Publish Collected Review</button>
+      </form>
+
+      <section class="admin-card admin-form">
+        <h3>Bulk Import Reviews (CSV or JSON)</h3>
+        <p class="meta-line" style="margin:0 0 0.5rem;">
+          Upload a <code>.csv</code> or <code>.json</code> file containing reviews you collected with permission. Every imported row is saved as <strong>approved</strong> and <strong>Collected</strong>.
+        </p>
+        <div class="admin-head-actions" style="margin-bottom:0.75rem;">
+          <button type="button" class="btn btn-outline btn-xs" id="rev-download-template">Download CSV Template</button>
+        </div>
+        <div class="form-field">
+          <label class="form-label" for="rev-import-file">Choose CSV or JSON file</label>
+          <input id="rev-import-file" type="file" accept=".csv,.json,text/csv,application/json" class="form-input" />
+        </div>
+        ${state.reviewImportError ? `<p class="admin-banner is-error" role="alert" style="margin:0;">${escapeHtml(state.reviewImportError)}</p>` : ""}
+        ${importPreviewHtml}
+      </section>
+    </div>
+  `;
+}
+
 function renderContentTab(): string {
   const c = state.content;
-  const hiddenSet = new Set(c.removedReviewIds ?? []);
   const faqRows = (c.faqs ?? [])
     .map(
       (f, idx) => `
@@ -1570,27 +1844,11 @@ function renderContentTab(): string {
     )
     .join("");
 
-  const customReviewsHtml =
-    (c.customReviews ?? []).length === 0
-      ? `<p class="meta-line">No custom admin-added reviews yet.</p>`
-      : (c.customReviews ?? [])
-          .map(
-            (r) => `
-          <div class="admin-review-row">
-            <div>
-              <strong>${escapeHtml(r.name)}</strong> (${r.rating}&#9733; &middot; ${escapeHtml(r.source)})
-              <p class="meta-line">${escapeHtml(r.role)}, ${escapeHtml(r.company)} &middot; ${escapeHtml(r.date)}</p>
-            </div>
-            <button type="button" class="btn btn-danger btn-xs" data-del-custom-review="${escapeHtml(r.id)}">Delete</button>
-          </div>`,
-          )
-          .join("");
-
   return `
     <div class="admin-section-head">
       <div>
         <h2>Site Content Editor</h2>
-        <p class="meta-line">Edit homepage copy, contact details, stats, target roles checklist, FAQs, and reviews in real time.</p>
+        <p class="meta-line">Edit homepage copy, trust figures, contact details, stats, target roles checklist, FAQs, and review submission availability in real time.</p>
       </div>
     </div>
 
@@ -1637,6 +1895,24 @@ function renderContentTab(): string {
         <input id="sc-intl" name="internationalCountries" class="form-input" value="${escapeHtml(c.internationalCountries)}" />
       </div>
 
+      <h3 style="margin-top:0.75rem;">Trust Figures &amp; Review Submissions</h3>
+      <div class="form-grid form-grid-3">
+        <div class="form-field">
+          <label class="form-label" for="sc-founded-year">Founded Year (e.g. 2009)</label>
+          <input id="sc-founded-year" name="foundedYear" class="form-input" maxlength="10" value="${escapeHtml(c.foundedYear)}" />
+        </div>
+        <div class="form-field">
+          <label class="form-label" for="sc-total-placements">Total Placements Count</label>
+          <input id="sc-total-placements" name="totalPlacementsCount" type="number" min="0" step="1" class="form-input" value="${String(c.totalPlacementsCount)}" />
+        </div>
+        <div class="form-field" style="display:flex;align-items:flex-end;">
+          <label class="app-check-card" style="width:100%;">
+            <input type="checkbox" name="reviewsOpen"${c.reviewsOpen ? " checked" : ""} />
+            <span>Reviews open for new submissions</span>
+          </label>
+        </div>
+      </div>
+
       <h3 style="margin-top:0.75rem;">Homepage Stats Strip</h3>
       <div class="admin-stats-editor">
         ${c.stats
@@ -1680,84 +1956,6 @@ function renderContentTab(): string {
         <button type="submit" class="btn btn-primary btn-sm" id="sc-save-btn">Save Site Content</button>
       </div>
     </form>
-
-    <div class="admin-two-col" style="margin-top:1.25rem;">
-      <form id="admin-add-review-form" class="admin-card admin-form">
-        <h3>Add Custom Review</h3>
-        <div class="form-grid form-grid-2">
-          <div class="form-field">
-            <label class="form-label" for="rv-name">Name *</label>
-            <input id="rv-name" name="name" class="form-input" required />
-          </div>
-          <div class="form-field">
-            <label class="form-label" for="rv-role">Role *</label>
-            <input id="rv-role" name="role" class="form-input" required />
-          </div>
-        </div>
-        <div class="form-grid form-grid-2">
-          <div class="form-field">
-            <label class="form-label" for="rv-company">Company *</label>
-            <input id="rv-company" name="company" class="form-input" required />
-          </div>
-          <div class="form-field">
-            <label class="form-label" for="rv-loc">Location</label>
-            <input id="rv-loc" name="location" class="form-input" placeholder="New York, NY" />
-          </div>
-        </div>
-        <div class="form-grid form-grid-3">
-          <div class="form-field">
-            <label class="form-label" for="rv-type">Type</label>
-            <select id="rv-type" name="type" class="form-select">
-              <option value="employer">Employer</option>
-              <option value="candidate">Candidate</option>
-            </select>
-          </div>
-          <div class="form-field">
-            <label class="form-label" for="rv-rating">Rating</label>
-            <select id="rv-rating" name="rating" class="form-select">
-              <option value="5">5 stars</option>
-              <option value="4">4 stars</option>
-              <option value="3">3 stars</option>
-            </select>
-          </div>
-          <div class="form-field">
-            <label class="form-label" for="rv-source">Source</label>
-            <select id="rv-source" name="source" class="form-select">
-              <option value="Google">Google</option>
-              <option value="Trustpilot">Trustpilot</option>
-              <option value="LinkedIn">LinkedIn</option>
-              <option value="Direct Survey">Direct Survey</option>
-            </select>
-          </div>
-        </div>
-        <div class="form-field">
-          <label class="form-label" for="rv-text">Review Text *</label>
-          <textarea id="rv-text" name="text" rows="3" class="form-textarea" required></textarea>
-        </div>
-        <button type="submit" class="btn btn-primary btn-sm">Add Review</button>
-      </form>
-
-      <section class="admin-card">
-        <h3>Manage Reviews</h3>
-        <h4 style="margin-top:0.6rem;font-size:0.85rem;color:var(--text-muted);">Custom Reviews</h4>
-        <div class="admin-review-list">${customReviewsHtml}</div>
-        <h4 style="margin-top:1rem;font-size:0.85rem;color:var(--text-muted);">Built-in Reviews (${localReviews.length})</h4>
-        <div class="admin-review-list admin-review-scroll">
-          ${localReviews
-            .map(
-              (r) => `
-            <div class="admin-review-row">
-              <div>
-                <strong>${escapeHtml(r.name)}</strong> ${hiddenSet.has(r.id) ? '<span class="admin-tag">Hidden</span>' : ""}
-                <p class="meta-line">${escapeHtml(r.company)} &middot; ${r.rating}&#9733;</p>
-              </div>
-              <button type="button" class="btn btn-outline btn-xs" data-toggle-builtin-review="${escapeHtml(r.id)}">${hiddenSet.has(r.id) ? "Restore" : "Hide"}</button>
-            </div>`,
-            )
-            .join("")}
-        </div>
-      </section>
-    </div>
   `;
 }
 
@@ -2465,17 +2663,120 @@ function renderAdminDialog(): string {
     `;
   }
 
+  if (d.kind === "editReview") {
+    const r = d.review;
+    return `
+      <div class="admin-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="admin-dialog-title">
+        <div class="admin-modal-card admin-modal-wide">
+          <div class="admin-modal-head">
+            <h3 id="admin-dialog-title">Edit Review</h3>
+            <button type="button" class="admin-banner-close" data-close-dialog aria-label="Close">&times;</button>
+          </div>
+          <p class="meta-line" style="margin:0 0 0.75rem;">Editing marks this review as <strong>Edited</strong> on /reviews so visitors always see transparent moderation.</p>
+          <form id="dialog-edit-review-form" class="admin-form">
+            <div class="form-grid form-grid-2">
+              <div class="form-field">
+                <label class="form-label" for="ed-rev-display">Display Name *</label>
+                <input id="ed-rev-display" name="displayName" class="form-input" required maxlength="120" value="${escapeHtml(r.displayName || r.name)}" />
+              </div>
+              <div class="form-field">
+                <label class="form-label" for="ed-rev-title">Title (optional)</label>
+                <input id="ed-rev-title" name="title" class="form-input" maxlength="120" value="${escapeHtml(r.title ?? "")}" />
+              </div>
+            </div>
+            <div class="form-grid form-grid-2">
+              <div class="form-field">
+                <label class="form-label" for="ed-rev-role">Job Title</label>
+                <input id="ed-rev-role" name="jobTitle" class="form-input" maxlength="120" value="${escapeHtml(r.jobTitle ?? r.role ?? "")}" />
+              </div>
+              <div class="form-field">
+                <label class="form-label" for="ed-rev-company">Company</label>
+                <input id="ed-rev-company" name="company" class="form-input" maxlength="120" value="${escapeHtml(r.company ?? "")}" />
+              </div>
+            </div>
+            <div class="form-grid form-grid-2">
+              <div class="form-field">
+                <label class="form-label" for="ed-rev-type">Type</label>
+                <select id="ed-rev-type" name="type" class="form-select">
+                  <option value="employer"${r.type === "employer" ? " selected" : ""}>Employer</option>
+                  <option value="candidate"${r.type === "candidate" ? " selected" : ""}>Candidate</option>
+                </select>
+              </div>
+              <div class="form-field">
+                <label class="form-label" for="ed-rev-rating">Rating</label>
+                <select id="ed-rev-rating" name="rating" class="form-select">
+                  ${[5, 4, 3, 2, 1].map((n) => `<option value="${n}"${r.rating === n ? " selected" : ""}>${n} star${n === 1 ? "" : "s"}</option>`).join("")}
+                </select>
+              </div>
+            </div>
+            <div class="form-field">
+              <label class="form-label" for="ed-rev-text">Review Text *</label>
+              <textarea id="ed-rev-text" name="text" rows="5" class="form-textarea" required maxlength="${REVIEW_TEXT_MAX}">${escapeHtml(r.text)}</textarea>
+            </div>
+            <div class="admin-head-actions" style="justify-content:flex-end;margin-top:0.5rem;">
+              <button type="button" class="btn btn-outline btn-sm" data-close-dialog>Cancel</button>
+              <button type="submit" class="btn btn-primary btn-sm">Save Changes</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    `;
+  }
+
+  if (d.kind === "deleteReview") {
+    const r = d.review;
+    return `
+      <div class="admin-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="admin-dialog-title">
+        <div class="admin-modal-card">
+          <div class="admin-modal-head">
+            <h3 id="admin-dialog-title">Delete Review</h3>
+            <button type="button" class="admin-banner-close" data-close-dialog aria-label="Close">&times;</button>
+          </div>
+          <p style="margin:0 0 0.85rem;line-height:1.55;">
+            Permanently delete the review by <strong>${escapeHtml(r.displayName || r.name)}</strong>${r.photoStoragePath ? ", its uploaded photo," : ""} and any linked private contact record?
+          </p>
+          <div class="admin-head-actions" style="justify-content:flex-end;">
+            <button type="button" class="btn btn-outline btn-sm" data-close-dialog>Cancel</button>
+            <button type="button" class="btn btn-danger btn-sm" id="dialog-del-review-confirm">Delete Review</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  if (d.kind === "deleteSampleReviews") {
+    return `
+      <div class="admin-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="admin-dialog-title">
+        <div class="admin-modal-card">
+          <div class="admin-modal-head">
+            <h3 id="admin-dialog-title">Delete All Sample Reviews</h3>
+            <button type="button" class="admin-banner-close" data-close-dialog aria-label="Close">&times;</button>
+          </div>
+          <p style="margin:0 0 0.85rem;line-height:1.55;">
+            Permanently delete all <strong>${d.sampleIds.length}</strong> sample-flagged review record(s)? Real submitted and collected reviews will not be affected.
+          </p>
+          <div class="admin-head-actions" style="justify-content:flex-end;">
+            <button type="button" class="btn btn-outline btn-sm" data-close-dialog>Cancel</button>
+            <button type="button" class="btn btn-danger btn-sm" id="dialog-del-samples-confirm">Delete Sample Reviews</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
   return "";
 }
 
 function renderShell(root: HTMLElement): void {
   const unreadApps = state.applications.filter((a) => !a.read).length;
   const unreadMsgs = state.messages.filter((m) => !m.read).length;
+  const pendingReviews = state.reviews.filter((r) => r.status === "pending").length;
   const tabs: Array<{ key: AdminTab; label: string; badge?: number }> = [
     { key: "overview", label: "Overview" },
     { key: "jobs", label: "Jobs Manager" },
     { key: "applications", label: "Applications", badge: unreadApps },
     { key: "messages", label: "Messages", badge: unreadMsgs },
+    { key: "reviews", label: "Reviews", badge: pendingReviews },
     { key: "placements", label: "Placements" },
     { key: "images", label: "Images" },
     { key: "content", label: "Site Content" },
@@ -2488,6 +2789,7 @@ function renderShell(root: HTMLElement): void {
   if (state.tab === "jobs") mainContent = renderJobsTab();
   if (state.tab === "applications") mainContent = renderApplicationsTab();
   if (state.tab === "messages") mainContent = renderMessagesTab();
+  if (state.tab === "reviews") mainContent = renderReviewsTab();
   if (state.tab === "placements") mainContent = renderPlacementsTab();
   if (state.tab === "images") mainContent = renderImagesTab();
   if (state.tab === "content") mainContent = renderContentTab();
@@ -2518,7 +2820,7 @@ function renderShell(root: HTMLElement): void {
         <div class="admin-sidebar-footer">
           <p class="meta-line admin-user-email">${escapeHtml(state.user?.email ?? "")}</p>
           <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
-            <a href="index.html" class="btn btn-outline btn-xs">View Site</a>
+            <a href="/" class="btn btn-outline btn-xs">View Site</a>
             <button type="button" class="btn btn-outline btn-xs" id="admin-theme-toggle">Theme</button>
             <button type="button" class="btn btn-danger btn-xs" id="admin-signout-btn">Sign Out</button>
           </div>
@@ -2584,7 +2886,7 @@ function bindEvents(root: HTMLElement): void {
   qs("#admin-theme-toggle")?.addEventListener("click", () => toggleTheme());
   qs("#admin-signout-btn")?.addEventListener("click", async () => {
     if (auth) await signOut(auth);
-    window.location.replace("index.html");
+    window.location.replace("/");
   });
 
   // Jobs events
@@ -3094,6 +3396,73 @@ function bindEvents(root: HTMLElement): void {
       state.dialog = null;
       renderShell(root);
     });
+  });
+
+  qs<HTMLFormElement>("#dialog-edit-review-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (state.dialog?.kind !== "editReview") return;
+    const rev = state.dialog.review;
+    const fd = new FormData(e.currentTarget as HTMLFormElement);
+    const displayName = String(fd.get("displayName") ?? "").trim();
+    const title = String(fd.get("title") ?? "").trim();
+    const jobTitle = String(fd.get("jobTitle") ?? "").trim();
+    const company = String(fd.get("company") ?? "").trim();
+    const type: ReviewType = fd.get("type") === "candidate" ? "candidate" : "employer";
+    const rating = Math.min(5, Math.max(1, Number(fd.get("rating") ?? rev.rating))) as 1 | 2 | 3 | 4 | 5;
+    const text = String(fd.get("text") ?? "").trim();
+    if (!displayName || !text) {
+      showBanner("error", "Display name and review text are required.");
+      return;
+    }
+    state.dialog = null;
+    try {
+      await updateReviewAdminDoc(rev.id, {
+        displayName,
+        title,
+        jobTitle,
+        company,
+        type,
+        rating,
+        text,
+        edited: true,
+      });
+      audit("Edited review", "review", rev.id, displayName, `Rating: ${rating}/5`);
+      showBanner("success", "Review updated and marked as Edited.");
+      renderShell(root);
+    } catch (err) {
+      showBanner("error", getReadableFirebaseError(err));
+      renderShell(root);
+    }
+  });
+
+  qs("#dialog-del-review-confirm")?.addEventListener("click", async () => {
+    if (state.dialog?.kind !== "deleteReview") return;
+    const rev = state.dialog.review;
+    state.dialog = null;
+    try {
+      await deleteReviewAdminDoc(rev);
+      audit("Deleted review", "review", rev.id, rev.displayName || rev.name);
+      showBanner("success", "Review permanently deleted.");
+      renderShell(root);
+    } catch (err) {
+      showBanner("error", getReadableFirebaseError(err));
+      renderShell(root);
+    }
+  });
+
+  qs("#dialog-del-samples-confirm")?.addEventListener("click", async () => {
+    if (state.dialog?.kind !== "deleteSampleReviews") return;
+    const ids = state.dialog.sampleIds;
+    state.dialog = null;
+    try {
+      const removed = await deleteAllSampleReviewsDoc(ids);
+      audit("Deleted sample reviews", "review", "samples", `${removed} sample reviews`);
+      showBanner("success", `Deleted ${removed} sample review(s).`);
+      renderShell(root);
+    } catch (err) {
+      showBanner("error", getReadableFirebaseError(err));
+      renderShell(root);
+    }
   });
 
   // Website Images Manager events
@@ -3706,6 +4075,11 @@ function bindEvents(root: HTMLElement): void {
       }))
       .filter((f) => f.question && f.answer);
 
+    const rawFounded = String(fd.get("foundedYear") ?? "").trim();
+    const rawTotal = Number(fd.get("totalPlacementsCount") ?? state.content.totalPlacementsCount);
+    const reviewsOpen =
+      form.querySelector<HTMLInputElement>('input[name="reviewsOpen"]')?.checked ?? true;
+
     const nextContent: SiteContentDoc = {
       ...state.content,
       heroEyebrow: String(fd.get("heroEyebrow") ?? "").trim(),
@@ -3717,6 +4091,12 @@ function bindEvents(root: HTMLElement): void {
       contactAddressLine1: String(fd.get("contactAddressLine1") ?? "").trim(),
       contactAddressLine2: String(fd.get("contactAddressLine2") ?? "").trim(),
       internationalCountries: String(fd.get("internationalCountries") ?? "").trim(),
+      foundedYear: rawFounded || DEFAULT_SITE_CONTENT.foundedYear,
+      totalPlacementsCount:
+        Number.isFinite(rawTotal) && rawTotal >= 0
+          ? Math.round(rawTotal)
+          : DEFAULT_SITE_CONTENT.totalPlacementsCount,
+      reviewsOpen,
       stats,
       targetRoles: splitLines(String(fd.get("targetRoles") ?? "")),
       faqs,
@@ -3734,84 +4114,270 @@ function bindEvents(root: HTMLElement): void {
     }
   });
 
+  // Reviews Manager events
+  root.querySelectorAll<HTMLButtonElement>("[data-rev-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const next = btn.dataset.revTab;
+      if (next === "pending" || next === "approved" || next === "rejected") {
+        state.reviewSubTab = next;
+        renderShell(root);
+      }
+    });
+  });
+
+  const revSearch = qs<HTMLInputElement>("#admin-review-search");
+  revSearch?.addEventListener("input", () => {
+    state.reviewSearch = revSearch.value;
+    renderShell(root);
+    const next = qs<HTMLInputElement>("#admin-review-search");
+    next?.focus();
+    next?.setSelectionRange(state.reviewSearch.length, state.reviewSearch.length);
+  });
+
+  root.querySelectorAll<HTMLButtonElement>("[data-rev-status]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const id = btn.dataset.revId;
+      const nextStatus = btn.dataset.revStatus as ReviewStatus;
+      if (!id || (nextStatus !== "approved" && nextStatus !== "rejected" && nextStatus !== "pending")) return;
+      const rev = state.reviews.find((r) => r.id === id);
+      try {
+        await updateReviewAdminDoc(id, { status: nextStatus });
+        audit(
+          nextStatus === "approved" ? "Approved review" : "Rejected review",
+          "review",
+          id,
+          rev?.displayName || rev?.name || id,
+        );
+        showBanner("success", `Review marked ${nextStatus}.`);
+      } catch (err) {
+        showBanner("error", getReadableFirebaseError(err));
+      }
+    });
+  });
+
+  root.querySelectorAll<HTMLButtonElement>("[data-rev-feature]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const id = btn.dataset.revFeature;
+      if (!id) return;
+      const rev = state.reviews.find((r) => r.id === id);
+      if (!rev) return;
+      const nextFeatured = !rev.featured;
+      try {
+        await updateReviewAdminDoc(id, { featured: nextFeatured });
+        audit(
+          nextFeatured ? "Featured review" : "Unfeatured review",
+          "review",
+          id,
+          rev.displayName || rev.name,
+        );
+        showBanner("success", nextFeatured ? "Review featured." : "Review unfeatured.");
+      } catch (err) {
+        showBanner("error", getReadableFirebaseError(err));
+      }
+    });
+  });
+
+  root.querySelectorAll<HTMLButtonElement>("[data-rev-edit]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const rev = state.reviews.find((r) => r.id === btn.dataset.revEdit);
+      if (!rev) return;
+      state.dialog = { kind: "editReview", review: rev };
+      renderShell(root);
+    });
+  });
+
+  root.querySelectorAll<HTMLButtonElement>("[data-rev-delete]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const rev = state.reviews.find((r) => r.id === btn.dataset.revDelete);
+      if (!rev) return;
+      state.dialog = { kind: "deleteReview", review: rev };
+      renderShell(root);
+    });
+  });
+
+  qs("#delete-sample-reviews-btn")?.addEventListener("click", () => {
+    const sampleIds = state.reviews.filter((r) => r.sample === true).map((r) => r.id);
+    if (sampleIds.length === 0) return;
+    state.dialog = { kind: "deleteSampleReviews", sampleIds };
+    renderShell(root);
+  });
+
+  qs("#export-reviews-csv")?.addEventListener("click", () => {
+    const headers = [
+      "ID",
+      "Status",
+      "Origin",
+      "Verified",
+      "Featured",
+      "Edited",
+      "Sample",
+      "Type",
+      "Rating",
+      "Full Name",
+      "Display Name",
+      "Job Title",
+      "Company",
+      "Title",
+      "Review Text",
+      "Date",
+      "Private Email",
+    ];
+    const rows = state.reviews.map((r) => [
+      r.id,
+      r.status,
+      r.origin,
+      r.verified ? "Yes" : "No",
+      r.featured ? "Yes" : "No",
+      r.edited ? "Yes" : "No",
+      r.sample ? "Yes" : "No",
+      r.type,
+      String(r.rating),
+      r.name,
+      r.displayName || r.name,
+      r.jobTitle ?? r.role ?? "",
+      r.company ?? "",
+      r.title ?? "",
+      r.text,
+      r.date,
+      state.reviewContacts[r.id]?.email ?? "",
+    ]);
+    downloadCsvFile(
+      `piers-fisher-reviews-${new Date().toISOString().slice(0, 10)}.csv`,
+      buildCsvContent(headers, rows),
+    );
+    showBanner("success", "Reviews CSV exported.");
+  });
+
   qs<HTMLFormElement>("#admin-add-review-form")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const form = e.currentTarget as HTMLFormElement;
     const fd = new FormData(form);
-    const review: Review = {
-      id: `custom-${Date.now()}`,
-      name: String(fd.get("name") ?? "").trim(),
-      role: String(fd.get("role") ?? "").trim(),
-      company: String(fd.get("company") ?? "").trim(),
-      location: String(fd.get("location") ?? "United States").trim(),
-      type: (fd.get("type") === "candidate" ? "candidate" : "employer") as ReviewType,
-      rating: (Number(fd.get("rating") ?? 5) as 3 | 4 | 5),
-      source: String(fd.get("source") ?? "Direct Survey") as ReviewSource,
-      text: String(fd.get("text") ?? "").trim(),
-      date: new Date().toLocaleDateString("en-US", { month: "short", year: "numeric" }),
-      avatarUrl: "",
-    };
-    const nextContent: SiteContentDoc = {
-      ...state.content,
-      customReviews: [review, ...(state.content.customReviews ?? [])],
-    };
+    const permission =
+      form.querySelector<HTMLInputElement>('input[name="permissionConfirmed"]')?.checked ?? false;
+    if (!permission) {
+      showBanner("error", "Please confirm you have the reviewer's permission to publish this.");
+      return;
+    }
+    const name = String(fd.get("name") ?? "").trim();
+    const displayName = String(fd.get("displayName") ?? "").trim() || name;
+    const text = String(fd.get("text") ?? "").trim();
+    if (name.length < 2 || text.length < 10) {
+      showBanner("error", "Name and review text are required.");
+      return;
+    }
+    const submitBtn = qs<HTMLButtonElement>("#rv-add-btn");
+    if (submitBtn) submitBtn.disabled = true;
     try {
-      await saveSiteContentDoc(nextContent);
-      state.content = nextContent;
-      audit("Published review", "siteContent", review.id, `${review.name} (${review.company})`);
+      const rating = Math.min(5, Math.max(1, Number(fd.get("rating") ?? 5))) as 1 | 2 | 3 | 4 | 5;
+      const featured = form.querySelector<HTMLInputElement>('input[name="featured"]')?.checked ?? false;
+      const id = await addAdminReviewDoc({
+        name,
+        displayName,
+        type: fd.get("type") === "candidate" ? "candidate" : "employer",
+        jobTitle: String(fd.get("jobTitle") ?? "").trim(),
+        company: String(fd.get("company") ?? "").trim(),
+        rating,
+        title: String(fd.get("title") ?? "").trim(),
+        text,
+        date: String(fd.get("date") ?? "").trim(),
+        featured,
+        privateEmail: String(fd.get("privateEmail") ?? "").trim(),
+      });
+      audit("Added collected review", "review", id, displayName, `Rating: ${rating}/5`);
+      form.reset();
+      state.reviewSubTab = "approved";
+      showBanner("success", "Collected review published.");
       renderShell(root);
-      showBanner("success", "Review published.");
     } catch (err) {
       showBanner("error", getReadableFirebaseError(err));
+      if (submitBtn) submitBtn.disabled = false;
     }
   });
 
-  root.querySelectorAll<HTMLButtonElement>("[data-del-custom-review]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const id = btn.dataset.delCustomReview;
-      if (!id) return;
-      const removed = (state.content.customReviews ?? []).find((r) => r.id === id);
-      const nextContent: SiteContentDoc = {
-        ...state.content,
-        customReviews: (state.content.customReviews ?? []).filter((r) => r.id !== id),
-      };
-      try {
-        await saveSiteContentDoc(nextContent);
-        state.content = nextContent;
-        audit("Deleted custom review", "siteContent", id, removed?.name ?? id);
-        renderShell(root);
-        showBanner("success", "Custom review deleted.");
-      } catch (err) {
-        showBanner("error", getReadableFirebaseError(err));
-      }
-    });
+  qs("#rev-download-template")?.addEventListener("click", () => {
+    const template = buildCsvContent(
+      ["name", "displayName", "type", "jobTitle", "company", "rating", "title", "text", "date"],
+      [
+        [
+          "Jane Example",
+          "Jane E.",
+          "employer",
+          "VP of Finance",
+          "Example Corp",
+          "5",
+          "Thoughtful recruiting partner",
+          "Clear communication and carefully vetted candidates throughout our entire executive search.",
+          "Dec 2026",
+        ],
+      ],
+    );
+    downloadCsvFile("piers-fisher-reviews-template.csv", template);
   });
 
-  root.querySelectorAll<HTMLButtonElement>("[data-toggle-builtin-review]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const id = btn.dataset.toggleBuiltinReview;
-      if (!id) return;
-      const set = new Set(state.content.removedReviewIds ?? []);
-      const hiding = !set.has(id);
-      if (set.has(id)) {
-        set.delete(id);
+  qs<HTMLInputElement>("#rev-import-file")?.addEventListener("change", async (e) => {
+    const input = e.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    state.reviewImportError = "";
+    state.reviewImportPermission = false;
+    if (!file) {
+      state.reviewImportRows = [];
+      renderShell(root);
+      return;
+    }
+    try {
+      const content = await file.text();
+      const lower = file.name.toLowerCase();
+      const parsed = lower.endsWith(".json")
+        ? parseReviewImportJson(content)
+        : parseReviewImportCsv(content);
+      if (parsed.length === 0) {
+        state.reviewImportRows = [];
+        state.reviewImportError = "No valid rows found in that file. Check column headers or JSON format.";
       } else {
-        set.add(id);
+        state.reviewImportRows = parsed;
       }
-      const nextContent: SiteContentDoc = {
-        ...state.content,
-        removedReviewIds: Array.from(set),
-      };
-      try {
-        await saveSiteContentDoc(nextContent);
-        state.content = nextContent;
-        audit(hiding ? "Hidden review" : "Restored review", "siteContent", id, id);
-        renderShell(root);
-        showBanner("success", "Review visibility updated.");
-      } catch (err) {
-        showBanner("error", getReadableFirebaseError(err));
-      }
-    });
+    } catch {
+      state.reviewImportRows = [];
+      state.reviewImportError = "Could not read the selected file.";
+    }
+    renderShell(root);
+  });
+
+  qs<HTMLInputElement>("#rev-import-permission")?.addEventListener("change", (e) => {
+    state.reviewImportPermission = (e.currentTarget as HTMLInputElement).checked;
+    const commitBtn = qs<HTMLButtonElement>("#rev-import-commit-btn");
+    const validCount = state.reviewImportRows.filter((r) => r.valid).length;
+    if (commitBtn) {
+      commitBtn.disabled = !state.reviewImportPermission || validCount === 0;
+    }
+  });
+
+  qs("#rev-import-clear-btn")?.addEventListener("click", () => {
+    state.reviewImportRows = [];
+    state.reviewImportError = "";
+    state.reviewImportPermission = false;
+    renderShell(root);
+  });
+
+  qs<HTMLButtonElement>("#rev-import-commit-btn")?.addEventListener("click", async (e) => {
+    if (!state.reviewImportPermission) return;
+    const validRows = state.reviewImportRows.filter((r) => r.valid).map((r) => r.data);
+    if (validRows.length === 0) return;
+    const btn = e.currentTarget as HTMLButtonElement;
+    btn.disabled = true;
+    try {
+      const count = await bulkImportReviewsDoc(validRows);
+      audit("Bulk imported reviews", "review", "import", `${count} reviews`);
+      state.reviewImportRows = [];
+      state.reviewImportError = "";
+      state.reviewImportPermission = false;
+      state.reviewSubTab = "approved";
+      showBanner("success", `Imported ${count} collected review(s).`);
+      renderShell(root);
+    } catch (err) {
+      showBanner("error", getReadableFirebaseError(err));
+      btn.disabled = false;
+    }
   });
 
   // Export events
@@ -3842,6 +4408,23 @@ function attachSubscriptions(root: HTMLElement): void {
         if (!state.dialog) renderShell(root);
       },
       (err) => showBanner("error", getReadableFirebaseError(err)),
+    ),
+    subscribeAllReviewsAdmin(
+      (items) => {
+        state.reviews = items;
+        if ((state.tab === "reviews" || state.tab === "overview") && !state.dialog) {
+          renderShell(root);
+        }
+      },
+      (err) => showBanner("error", getReadableFirebaseError(err)),
+    ),
+    subscribeReviewContactsAdmin(
+      (map) => {
+        state.reviewContacts = map;
+        if (state.tab === "reviews" && !state.dialog) {
+          renderShell(root);
+        }
+      },
     ),
     subscribePlacements(
       (items) => {
@@ -3889,13 +4472,13 @@ onReady(() => {
 
   onAuthStateChanged(auth, async (user) => {
     if (!user) {
-      window.location.replace("index.html");
+      window.location.replace("/");
       return;
     }
     const allowed = await verifyAdminAccess(user);
     if (!allowed) {
       await signOut(auth!);
-      window.location.replace("index.html");
+      window.location.replace("/");
       return;
     }
 
@@ -3906,7 +4489,7 @@ onReady(() => {
     stopInactivity?.();
     stopInactivity = startInactivitySignOut(async () => {
       if (auth) await signOut(auth);
-      window.location.replace("index.html");
+      window.location.replace("/");
     });
   });
 });

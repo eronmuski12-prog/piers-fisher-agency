@@ -10,9 +10,17 @@ import {
 } from "../data/images";
 import { jobs } from "../data/jobs";
 import { blogPosts } from "../data/posts";
-import { getReviewSummary, reviews } from "../data/reviews";
+import {
+  filterAndSortReviews,
+  formatReviewerDisplayName,
+  getReviewSummary,
+  parseReviewImportCsv,
+  parseReviewImportJson,
+  sampleReviews,
+  validateReviewSubmission,
+} from "../data/reviews";
 import { DEFAULT_TARGET_ROLES } from "../data/site-defaults";
-import type { ImageCategory } from "../types";
+import type { ImageCategory, Review } from "../types";
 import {
   COMPLIANCE_QUESTIONS,
   normalizeTagList,
@@ -189,18 +197,160 @@ test("createImagePicker yields unique baseUrls without repeating", () => {
   assert.equal(urls.size, batch.length, "picker must not repeat image URLs");
 });
 
-test("reviews catalog contains 40+ typed reviews and accurate summary math", () => {
-  assert.ok(reviews.length >= 40, `expected >= 40 reviews, got ${reviews.length}`);
-  const summary = getReviewSummary(reviews);
-  assert.equal(summary.total, reviews.length);
-  const distSum =
-    summary.distribution[5] +
-    summary.distribution[4] +
-    summary.distribution[3] +
-    summary.distribution[2] +
-    summary.distribution[1];
-  assert.equal(distSum, reviews.length);
-  assert.ok(summary.average >= 1 && summary.average <= 5);
+test("sampleReviews is empty so no fabricated reviews appear publicly", () => {
+  assert.equal(sampleReviews.length, 0);
+  const emptySummary = getReviewSummary(sampleReviews);
+  assert.equal(emptySummary.total, 0);
+  assert.equal(emptySummary.average, 0);
+});
+
+test("formatReviewerDisplayName handles full, first_initial, and initials modes", () => {
+  assert.equal(formatReviewerDisplayName("Sarah Jenkins", "full"), "Sarah Jenkins");
+  assert.equal(formatReviewerDisplayName("Sarah Jenkins", "first_initial"), "Sarah J.");
+  assert.equal(formatReviewerDisplayName("Sarah Jenkins", "initials"), "S.J.");
+  assert.equal(formatReviewerDisplayName("Cher", "first_initial"), "Cher");
+  assert.equal(formatReviewerDisplayName("Cher", "initials"), "C.");
+});
+
+test("validateReviewSubmission enforces length, rating, email, consent, and honeypot", () => {
+  const valid = validateReviewSubmission({
+    name: "Alex Morgan",
+    type: "employer",
+    rating: 5,
+    title: "Excellent search partner",
+    text: "Piers Fisher Agency delivered a focused shortlist within two weeks and handled every interview step smoothly.",
+    email: "alex@example.com",
+    consent: true,
+    website: "",
+  });
+  assert.equal(valid.valid, true);
+  assert.deepEqual(valid.errors, {});
+
+  const invalid = validateReviewSubmission({
+    name: "A",
+    type: "other",
+    rating: 0,
+    text: "Too short",
+    email: "bad-email",
+    consent: false,
+  });
+  assert.equal(invalid.valid, false);
+  assert.ok(invalid.errors.name);
+  assert.ok(invalid.errors.type);
+  assert.ok(invalid.errors.rating);
+  assert.ok(invalid.errors.text);
+  assert.ok(invalid.errors.email);
+  assert.ok(invalid.errors.consent);
+
+  const bot = validateReviewSubmission({
+    name: "Bot User",
+    type: "candidate",
+    rating: 5,
+    text: "This text is plenty long enough to pass the minimum length requirement on its own.",
+    consent: true,
+    website: "https://spam.example",
+  });
+  assert.equal(bot.valid, false);
+  assert.ok(bot.errors.form);
+});
+
+test("getReviewSummary and filterAndSortReviews exclude pending, rejected, and sample reviews", () => {
+  const mk = (id: string, overrides: Partial<Review> = {}): Review => ({
+    id,
+    name: `Reviewer ${id}`,
+    displayName: `Reviewer ${id}`,
+    type: "employer",
+    rating: 5,
+    text: "Thoughtful, responsive recruiting guidance from kickoff through final offer acceptance.",
+    status: "approved",
+    origin: "website",
+    verified: true,
+    featured: false,
+    edited: false,
+    sample: false,
+    date: "Dec 2026",
+    createdAt: 1000,
+    ...overrides,
+  });
+  const list: Review[] = [
+    mk("1", { rating: 5, type: "employer", createdAt: 3000 }),
+    mk("2", { rating: 4, type: "candidate", createdAt: 2000 }),
+    mk("3", { status: "pending", rating: 1, createdAt: 4000 }),
+    mk("4", { status: "rejected", rating: 2, createdAt: 5000 }),
+    mk("5", { sample: true, rating: 3, createdAt: 6000 }),
+  ];
+  const summary = getReviewSummary(list);
+  assert.equal(summary.total, 2);
+  assert.equal(summary.average, 4.5);
+  assert.equal(summary.distribution[5], 1);
+  assert.equal(summary.distribution[4], 1);
+
+  const candidatesOnly = filterAndSortReviews(
+    list.filter((r) => r.status === "approved" && !r.sample),
+    { search: "", type: "candidate", rating: "all", sort: "newest" },
+  );
+  assert.equal(candidatesOnly.length, 1);
+  assert.equal(candidatesOnly[0].id, "2");
+});
+
+test("CSV and JSON review import parsers validate rows accurately", () => {
+  const csv = [
+    "name,displayName,type,jobTitle,company,rating,title,text,date",
+    '"Maya Patel","Maya P.","employer","CFO","Northstar Corp",5,"Great partner","Delivered strong executive finalists quickly and professionally.","Dec 2026"',
+    '"X","","invalid","", "",9,"","tiny",""',
+  ].join("\n");
+  const csvRows = parseReviewImportCsv(csv);
+  assert.equal(csvRows.length, 2);
+  assert.equal(csvRows[0].valid, true);
+  assert.equal(csvRows[0].data.displayName, "Maya P.");
+  assert.equal(csvRows[1].valid, false);
+  assert.ok(csvRows[1].error.includes("rating"));
+
+  const jsonRows = parseReviewImportJson(
+    JSON.stringify([
+      {
+        name: "Liam Chen",
+        type: "candidate",
+        rating: 4,
+        text: "Clear interview prep and fast updates throughout the whole process.",
+      },
+    ]),
+  );
+  assert.equal(jsonRows.length, 1);
+  assert.equal(jsonRows[0].valid, true);
+  assert.equal(jsonRows[0].data.type, "candidate");
+});
+
+test("filtering and sorting 350 reviews completes in under 50ms", () => {
+  const large: Review[] = Array.from({ length: 350 }, (_, i) => ({
+    id: `perf-${i}`,
+    name: `Person ${i}`,
+    displayName: `Person ${i}`,
+    type: i % 2 === 0 ? "employer" : "candidate",
+    jobTitle: i % 3 === 0 ? "CFO" : "Director",
+    company: `Company ${i % 20}`,
+    rating: ((i % 5) + 1) as 1 | 2 | 3 | 4 | 5,
+    title: `Experience ${i}`,
+    text: "Responsive, transparent recruiting partnership across multiple rounds of hiring.",
+    status: "approved",
+    origin: i % 4 === 0 ? "collected" : "website",
+    verified: i % 4 !== 0,
+    featured: i < 3,
+    edited: false,
+    sample: false,
+    date: "Dec 2026",
+    createdAt: 1_700_000_000_000 + i * 1000,
+  }));
+  const start = performance.now();
+  const filtered = filterAndSortReviews(large, {
+    search: "cfo",
+    type: "all",
+    rating: "all",
+    sort: "highest",
+  });
+  const elapsed = performance.now() - start;
+  assert.ok(filtered.length > 0);
+  assert.ok(elapsed < 50, `expected < 50ms, took ${elapsed.toFixed(2)}ms`);
 });
 
 test("compliance questions cover option-only items 11 through 18 with no explanation follow-up", () => {

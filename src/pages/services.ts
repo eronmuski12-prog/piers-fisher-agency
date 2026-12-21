@@ -10,10 +10,8 @@ import { mountFooter } from "../components/footer";
 import { mountHeader } from "../components/header";
 import { initPreloader } from "../components/preloader";
 import { initParallax, initReveal } from "../components/reveal";
-import { renderReviewSnippetCardHtml } from "../components/reviews-ui";
 import { processSteps, services } from "../data/faqs";
 import { createImagePicker, getImage, renderImageHtml } from "../data/images";
-import { reviews } from "../data/reviews";
 import { escapeHtml, onReady, qs, qsa } from "../utils/dom";
 
 function renderServicesPage(): void {
@@ -189,21 +187,6 @@ function renderServicesPage(): void {
 
     <section class="section-tight" style="padding-inline:0;">
       ${renderPhotoMarqueeHtml(marqueeA, marqueeB)}
-    </section>
-
-    <section class="section">
-      <div class="container">
-        <div class="section-header-row">
-          <div class="section-header">
-            <p class="section-kicker">Client Reviews</p>
-            <h2 class="section-title">Proven across retained and interim mandates.</h2>
-          </div>
-          <a href="reviews.html" class="text-link">Read all reviews &rarr;</a>
-        </div>
-        <div class="reviews-grid">
-          ${reviews.slice(6, 9).map(renderReviewSnippetCardHtml).join("")}
-        </div>
-      </div>
     </section>
   `;
 

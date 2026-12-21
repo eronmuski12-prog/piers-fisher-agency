@@ -11,12 +11,8 @@ import { mountFooter } from "../components/footer";
 import { mountHeader } from "../components/header";
 import { initPreloader } from "../components/preloader";
 import { initParallax, initReveal } from "../components/reveal";
-import {
-  renderReviewSnippetCardHtml,
-} from "../components/reviews-ui";
 import { createImagePicker, getImage, renderImageHtml } from "../data/images";
 import { blogCategories, blogPosts } from "../data/posts";
-import { reviews } from "../data/reviews";
 import { subscribeSiteImages } from "../lib/firestore-service";
 import type { SiteImage } from "../types";
 import { escapeHtml, onReady, qs, qsa } from "../utils/dom";
@@ -112,21 +108,6 @@ function renderBlogPage(): void {
       </div>
     </section>
 
-    <section class="section">
-      <div class="container">
-        <div class="section-header-row" data-reveal>
-          <div class="section-header">
-            <p class="section-kicker">Reader Perspectives</p>
-            <h2 class="section-title">Trusted counsel for boards and executives.</h2>
-          </div>
-          <a href="reviews.html" class="text-link">Read all reviews &rarr;</a>
-        </div>
-        <div class="reviews-grid">
-          ${reviews.slice(12, 15).map(renderReviewSnippetCardHtml).join("")}
-        </div>
-      </div>
-    </section>
-
     <section class="section-tight" style="padding-inline:0;">
       ${renderPhotoMarqueeHtml(marqueeA, marqueeB)}
     </section>
@@ -159,7 +140,7 @@ function renderBlogPage(): void {
                 widths: [480, 800, 1024],
               });
           return `
-          <a href="blog-post.html?slug=${encodeURIComponent(post.slug)}" class="editorial-card">
+          <a href="/blog-post?slug=${encodeURIComponent(post.slug)}" class="editorial-card">
             <div class="editorial-card-media">
               ${mediaHtml}
             </div>
