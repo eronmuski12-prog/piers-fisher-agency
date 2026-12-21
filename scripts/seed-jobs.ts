@@ -13,7 +13,8 @@ import { readFileSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { initializeApp } from "firebase/app";
 import { getAuth, signInWithEmailAndPassword } from "firebase/auth";
-import { collection, doc, getFirestore, setDoc } from "firebase/firestore";
+import { collection, doc, getDoc, getFirestore, serverTimestamp, setDoc, type Firestore } from "firebase/firestore";
+import { extraJobs } from "../src/data/jobs";
 
 function loadEnvFile(): void {
   const envPath = resolve(process.cwd(), ".env");
@@ -34,20 +35,36 @@ function loadEnvFile(): void {
   }
 }
 
+function loadAppletConfig(): Record<string, string> {
+  const cfgPath = resolve(process.cwd(), "firebase-applet-config.json");
+  if (!existsSync(cfgPath)) {
+    return {};
+  }
+  try {
+    return JSON.parse(readFileSync(cfgPath, "utf8")) as Record<string, string>;
+  } catch {
+    return {};
+  }
+}
+
 loadEnvFile();
+const appletConfig = loadAppletConfig();
 
-const requiredKeys = [
-  "VITE_FIREBASE_API_KEY",
-  "VITE_FIREBASE_AUTH_DOMAIN",
-  "VITE_FIREBASE_PROJECT_ID",
-  "VITE_FIREBASE_STORAGE_BUCKET",
-  "VITE_FIREBASE_MESSAGING_SENDER_ID",
-  "VITE_FIREBASE_APP_ID",
-];
+const firebaseConfig = {
+  apiKey: process.env.VITE_FIREBASE_API_KEY || appletConfig.apiKey || "",
+  authDomain: process.env.VITE_FIREBASE_AUTH_DOMAIN || appletConfig.authDomain || "",
+  projectId: process.env.VITE_FIREBASE_PROJECT_ID || appletConfig.projectId || "",
+  storageBucket: process.env.VITE_FIREBASE_STORAGE_BUCKET || appletConfig.storageBucket || "",
+  messagingSenderId:
+    process.env.VITE_FIREBASE_MESSAGING_SENDER_ID || appletConfig.messagingSenderId || "",
+  appId: process.env.VITE_FIREBASE_APP_ID || appletConfig.appId || "",
+};
+const firestoreDatabaseId =
+  process.env.VITE_FIREBASE_FIRESTORE_DATABASE_ID || appletConfig.firestoreDatabaseId || "";
 
-for (const key of requiredKeys) {
-  if (!process.env[key]) {
-    console.error(`Missing required environment variable: ${key}`);
+for (const [key, value] of Object.entries(firebaseConfig)) {
+  if (!value) {
+    console.error(`Missing required Firebase configuration value: ${key}`);
     process.exit(1);
   }
 }
@@ -59,18 +76,10 @@ if (!adminEmail || !adminPassword) {
   process.exit(1);
 }
 
-const app = initializeApp({
-  apiKey: process.env.VITE_FIREBASE_API_KEY,
-  authDomain: process.env.VITE_FIREBASE_AUTH_DOMAIN,
-  projectId: process.env.VITE_FIREBASE_PROJECT_ID,
-  storageBucket: process.env.VITE_FIREBASE_STORAGE_BUCKET,
-  messagingSenderId: process.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
-  appId: process.env.VITE_FIREBASE_APP_ID,
-});
+const app = initializeApp(firebaseConfig);
 
 const auth = getAuth(app);
-const db = getFirestore(app);
-const now = Date.now();
+const db = firestoreDatabaseId ? getFirestore(app, firestoreDatabaseId) : getFirestore(app);
 const today = new Date().toISOString().slice(0, 10);
 
 const sampleJobs = [
@@ -136,8 +145,6 @@ const sampleJobs = [
       "Clear written and verbal communication with boards, sponsors, and credit executives.",
     ],
     sample: true,
-    createdAt: now,
-    updatedAt: now,
   },
   {
     id: "sample-senior-document-control-specialist",
@@ -195,8 +202,6 @@ const sampleJobs = [
       "Ability to balance rapid operational turnarounds with strict compliance.",
     ],
     sample: true,
-    createdAt: now - 10000,
-    updatedAt: now - 10000,
   },
   {
     id: "sample-quality-systems-manager",
@@ -253,8 +258,6 @@ const sampleJobs = [
       "Executive reporting clarity and cross-site stakeholder influence.",
     ],
     sample: true,
-    createdAt: now - 20000,
-    updatedAt: now - 20000,
   },
   {
     id: "sample-vp-engineering-ai",
@@ -310,8 +313,6 @@ const sampleJobs = [
       "Strong hiring bar and retention-focused leadership.",
     ],
     sample: true,
-    createdAt: now - 30000,
-    updatedAt: now - 30000,
   },
   {
     id: "sample-change-control-specialist",
@@ -364,8 +365,6 @@ const sampleJobs = [
       "Structured change governance and proactive cross-team communication.",
     ],
     sample: true,
-    createdAt: now - 40000,
-    updatedAt: now - 40000,
   },
   {
     id: "sample-cco-private-credit",
@@ -421,23 +420,78 @@ const sampleJobs = [
       "Executive poise in board and institutional LP settings.",
     ],
     sample: true,
-    createdAt: now - 50000,
-    updatedAt: now - 50000,
   },
 ];
+
+/**
+ * Idempotently seeds the two non-sample European life-science/biotech roles
+ * (`solid-io-c-level-operator` and `forbion-vp-svp-rd`) using fixed document IDs.
+ * Safe to run more than once without creating duplicates or overwriting admin edits.
+ */
+export async function seedExtraJobs(targetDb: Firestore = db): Promise<void> {
+  const jobsRef = collection(targetDb, "jobs");
+  let createdCount = 0;
+  let skippedCount = 0;
+
+  for (const job of extraJobs) {
+    const docRef = doc(jobsRef, job.id);
+    const existing = await getDoc(docRef);
+    if (existing.exists()) {
+      console.log(`Skipped existing job: ${job.id} (${job.title})`);
+      skippedCount += 1;
+      continue;
+    }
+
+    const { id: _ignored, createdAt: _c, updatedAt: _u, ...payload } = job;
+    await setDoc(docRef, {
+      ...payload,
+      companyName: job.companyName ?? job.company,
+      companyLogoUrl: "",
+      jobImageUrl: job.jobImageUrl ?? "",
+      salaryCurrency: "USD",
+      postedDate: today,
+      applicationDeadline: "",
+      urgency: "Standard",
+      status: "open",
+      archived: false,
+      featured: false,
+      sample: false,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    console.log(`Seeded extra job: ${job.id} — ${job.title} (${job.companyName ?? job.company})`);
+    createdCount += 1;
+  }
+
+  console.log(`seedExtraJobs complete: ${createdCount} created, ${skippedCount} skipped.`);
+}
 
 async function run(): Promise<void> {
   console.log("Signing in as admin...");
   await signInWithEmailAndPassword(auth, adminEmail!, adminPassword!);
   console.log(`Authenticated UID: ${auth.currentUser?.uid}`);
 
-  for (const job of sampleJobs) {
-    const { id, ...payload } = job;
-    await setDoc(doc(collection(db, "jobs"), id), payload, { merge: true });
-    console.log(`Seeded job: ${job.title} (${job.companyName})`);
+  const onlyExtra = process.argv.includes("--only=extra");
+  if (!onlyExtra) {
+    for (const job of sampleJobs) {
+      const { id, ...payload } = job;
+      const docRef = doc(collection(db, "jobs"), id);
+      const existing = await getDoc(docRef);
+      if (existing.exists()) {
+        console.log(`Skipped existing sample job: ${id}`);
+        continue;
+      }
+      await setDoc(docRef, {
+        ...payload,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      console.log(`Seeded sample job: ${job.title} (${job.companyName})`);
+    }
+    console.log(`\nSample jobs step complete.`);
   }
 
-  console.log(`\nSuccessfully seeded ${sampleJobs.length} sample jobs.`);
+  await seedExtraJobs(db);
   process.exit(0);
 }
 

@@ -21,8 +21,8 @@ import {
   CONTACT_PHONE_HREF,
   getJobApplicationMailto,
 } from "../data/contact";
-import { createImagePicker, getImage, renderImageHtml } from "../data/images";
-import { jobs as fallbackJobs, jobTypes, usIndustries } from "../data/jobs";
+import { createImagePicker, getImage, images, renderImageHtml } from "../data/images";
+import { allJobIndustries, jobs as fallbackJobs, jobTypes } from "../data/jobs";
 import {
   getMergedTickerItems,
   subscribePlacements,
@@ -102,10 +102,22 @@ function renderJobMediaHtml(
   if (customUrl) {
     return `<img src="${escapeHtml(customUrl)}" alt="${escapeHtml(job.title)} at ${escapeHtml(job.companyName ?? job.company)}" loading="${lazy ? "lazy" : "eager"}" decoding="async" data-image-category="boardrooms" />`;
   }
+  const hasExplicitLibraryImage = Boolean(
+    job.imageKey && Object.prototype.hasOwnProperty.call(images, job.imageKey),
+  );
+  if (hasExplicitLibraryImage) {
+    return renderImageHtml(job.imageKey, {
+      lazy,
+      sizes,
+      widths: [480, 800, 1024],
+      lightboxCaption: `${job.title} — ${job.location}`,
+      lightboxMeta: `${job.companyName ?? job.company} · ${job.salaryLabel}`,
+    });
+  }
   if (siteImgFallback && sanitizeExternalUrl(siteImgFallback.url)) {
     return `<img src="${escapeHtml(sanitizeExternalUrl(siteImgFallback.url))}" alt="${escapeHtml(siteImgFallback.altText || `${job.title} at ${job.companyName ?? job.company}`)}" loading="${lazy ? "lazy" : "eager"}" decoding="async" data-image-category="boardrooms" />`;
   }
-  return renderImageHtml(job.imageKey || "boardroom", {
+  return renderImageHtml("boardroom", {
     lazy,
     sizes,
     widths: [480, 800, 1024],
@@ -206,7 +218,7 @@ function renderJobsPage(): void {
   let visibleCount = PAGE_SIZE;
   const modal = createModal("job-detail-modal");
 
-  const industryOptions = usIndustries
+  const industryOptions = allJobIndustries
     .map(
       (ind) =>
         `<option value="${escapeHtml(ind)}"${state.industry === ind ? " selected" : ""}>${escapeHtml(ind)}</option>`,
@@ -377,23 +389,27 @@ function renderJobsPage(): void {
     const usLocs = Array.from(
       new Set(liveJobs.filter((j) => j.region === "US").map((j) => j.location)),
     ).sort();
-    const intlLocs = Array.from(
+    const intlPresets = ["Europe", "Finland", "Helsinki", "Remote (Europe)"];
+    const presetLower = new Set(intlPresets.map((p) => p.toLowerCase()));
+    const rawIntlLocs = Array.from(
       new Set(liveJobs.filter((j) => j.region === "International").map((j) => j.location)),
-    ).sort();
+    )
+      .filter((loc) => !presetLower.has(loc.toLowerCase()))
+      .sort();
+    const intlOptions = [
+      ...intlPresets,
+      ...rawIntlLocs,
+    ];
 
     locationSelect.innerHTML = `
       <option value="">All US locations</option>
       <optgroup label="United States">
         ${usLocs.map((loc) => `<option value="${escapeHtml(loc)}"${state.location === loc ? " selected" : ""}>${escapeHtml(loc)}</option>`).join("")}
       </optgroup>
-      ${
-        intlLocs.length > 0
-          ? `<optgroup label="International Desks">
-              <option value="__international__"${state.location === "__international__" ? " selected" : ""}>All international roles</option>
-              ${intlLocs.map((loc) => `<option value="${escapeHtml(loc)}"${state.location === loc ? " selected" : ""}>${escapeHtml(loc)}</option>`).join("")}
-            </optgroup>`
-          : ""
-      }
+      <optgroup label="International Desks">
+        <option value="__international__"${state.location === "__international__" ? " selected" : ""}>All international roles</option>
+        ${intlOptions.map((loc) => `<option value="${escapeHtml(loc)}"${state.location === loc ? " selected" : ""}>${escapeHtml(loc)}</option>`).join("")}
+      </optgroup>
     `;
   };
 
@@ -414,6 +430,21 @@ function renderJobsPage(): void {
     const requiredQuals = job.requiredQualifications?.length
       ? job.requiredQualifications
       : job.requirements;
+    const seenReq = new Set<string>();
+    const combinedRequiredItems: string[] = [];
+    for (const item of [...(job.requiredExperience ?? []), ...(requiredQuals ?? [])]) {
+      const cleaned = item.trim();
+      if (!cleaned) continue;
+      const key = cleaned.toLowerCase();
+      if (!seenReq.has(key)) {
+        seenReq.add(key);
+        combinedRequiredItems.push(cleaned);
+      }
+    }
+    const roleOverviewText = (job.roleOverview || job.summary || "").trim();
+    const companyOverviewText = (job.companyOverview || "").trim();
+    const salaryDisplay = (job.salaryLabel || "").trim();
+    const locationDisplay = (job.location || "").trim();
     const fallbackSiteImg = getFallbackSiteJobImage(jobSiteImages, 0);
     const bodyHtml = `
       <div class="job-modal-hero">
@@ -423,8 +454,6 @@ function renderJobsPage(): void {
         ${isOpen ? renderUrgencyBadge(job.urgency) : renderJobStatusBadge(status)}
         <span class="meta-line">
           <strong>${escapeHtml(company)}</strong> &middot;
-          ${escapeHtml(job.location)} &middot;
-          ${escapeHtml(job.workMode)} &middot;
           ${escapeHtml(job.employmentType ?? job.type)}
         </span>
       </div>
@@ -437,31 +466,53 @@ function renderJobsPage(): void {
             </div>`
           : ""
       }
-      <p class="job-card-salary" style="font-size:1.15rem;margin-bottom:0.9rem;">
-        ${escapeHtml(job.salaryLabel)}
-        ${job.salaryNote ? `<span class="job-salary-note" style="display:block;font-size:0.86rem;">${escapeHtml(job.salaryNote)}</span>` : ""}
-      </p>
       ${job.applicationDeadline ? `<p class="meta-line" style="margin-bottom:0.85rem;">Application deadline: <strong>${escapeHtml(job.applicationDeadline)}</strong></p>` : ""}
 
       ${
-        job.companyOverview
+        companyOverviewText
           ? `<div class="job-modal-section">
               <h3>Company Overview</h3>
-              <p style="color:var(--text-muted);">${escapeHtml(job.companyOverview)}</p>
+              <p style="color:var(--text-muted);">${escapeHtml(companyOverviewText)}</p>
             </div>`
           : ""
       }
 
-      <div class="job-modal-section">
-        <h3>Role Overview</h3>
-        <p style="color:var(--text-muted);">${escapeHtml(job.roleOverview || job.summary)}</p>
-      </div>
+      ${
+        roleOverviewText
+          ? `<div class="job-modal-section">
+              <h3>Role Overview</h3>
+              <p style="color:var(--text-muted);">${escapeHtml(roleOverviewText)}</p>
+            </div>`
+          : ""
+      }
 
       ${renderBulletSection("Key Responsibilities", job.responsibilities)}
-      ${renderBulletSection("Required Experience", job.requiredExperience)}
-      ${renderBulletSection("Required Qualifications", requiredQuals)}
+      ${renderBulletSection("Required Experience and Qualifications", combinedRequiredItems)}
       ${renderBulletSection("Preferred Qualifications", job.preferredQualifications)}
       ${renderBulletSection("Competencies Expected", job.competenciesExpected)}
+
+      ${
+        salaryDisplay
+          ? `<div class="job-modal-section">
+              <h3>Salary</h3>
+              <p class="job-card-salary" style="font-size:1.1rem;margin:0;">
+                ${escapeHtml(salaryDisplay)}
+                ${job.salaryNote ? `<span class="job-salary-note" style="display:block;font-size:0.86rem;">${escapeHtml(job.salaryNote)}</span>` : ""}
+              </p>
+            </div>`
+          : ""
+      }
+
+      ${
+        locationDisplay
+          ? `<div class="job-modal-section">
+              <h3>Location</h3>
+              <p style="color:var(--text-muted);margin:0;">
+                <strong>${escapeHtml(locationDisplay)}</strong>${job.workMode ? ` &middot; ${escapeHtml(job.workMode)}` : ""}
+              </p>
+            </div>`
+          : ""
+      }
 
       <div class="job-modal-apply">
         ${

@@ -91,7 +91,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'title', 'company', 'companyName', 'companyOverview', 'companyLogoUrl',
           'industry', 'location', 'region', 'type', 'employmentType', 'workMode',
-          'salaryMin', 'salaryMax', 'salaryUnit', 'salaryNote', 'salaryLabel',
+          'salaryMin', 'salaryMax', 'salaryCurrency', 'salaryUnit', 'salaryNote', 'salaryLabel',
           'postedDate', 'applicationDeadline', 'urgency', 'status',
           'filledAt', 'filledNote', 'placementId', 'archived', 'archivedAt',
           'featured', 'imageKey', 'jobImageUrl', 'summary', 'roleOverview',
@@ -111,15 +111,18 @@ service cloud.firestore {
           'Legal & Compliance',
           'Architecture & Engineering',
           'Consumer & Retail',
-          'Private Equity'
+          'Private Equity',
+          'Life Sciences and Biotech',
+          'Biotech and Biopharma'
         ]
         && isStr(data.location, 1, 200)
         && data.region in ['US', 'International']
         && data.type in ['Executive Search', 'Permanent', 'Contract', 'Advisory']
         && isOptStr(data, 'employmentType', 100)
-        && data.workMode in ['On-site', 'Hybrid', 'Remote']
+        && data.workMode in ['On-site', 'Hybrid', 'Remote', 'Remote, with regular travel required']
         && data.salaryMin is number && data.salaryMin >= 0 && data.salaryMin <= 50000000
         && data.salaryMax is number && data.salaryMax >= 0 && data.salaryMax <= 50000000
+        && isOptStr(data, 'salaryCurrency', 12)
         && data.salaryUnit in ['year', 'hour']
         && isOptStr(data, 'salaryNote', 300)
         && isStr(data.salaryLabel, 1, 160)
@@ -459,7 +462,7 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'title', 'company', 'companyName', 'companyOverview', 'companyLogoUrl',
           'industry', 'location', 'region', 'type', 'employmentType', 'workMode',
-          'salaryMin', 'salaryMax', 'salaryUnit', 'salaryNote', 'salaryLabel',
+          'salaryMin', 'salaryMax', 'salaryCurrency', 'salaryUnit', 'salaryNote', 'salaryLabel',
           'postedDate', 'applicationDeadline', 'urgency', 'status',
           'filledAt', 'filledNote', 'placementId', 'archived', 'archivedAt',
           'featured', 'imageKey', 'jobImageUrl', 'summary', 'roleOverview',

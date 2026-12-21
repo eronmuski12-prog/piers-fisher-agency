@@ -37,8 +37,8 @@ function pexelsAsset(
 }
 
 /**
- * 280+ verified, direct remote photography URLs (Unsplash + Pexels)
- * grouped across 22 recruiting, executive search, and corporate categories.
+ * 290+ verified, direct remote photography URLs (Unsplash + Pexels)
+ * grouped across 23 recruiting, executive search, biotech, and corporate categories.
  */
 export const imageLibrary: Record<ImageCategory, readonly ImageAsset[]> = {
   interviews: [
@@ -399,6 +399,16 @@ export const imageLibrary: Record<ImageCategory, readonly ImageAsset[]> = {
     pexelsAsset("trn-9", "1181622", "Small-group leadership training session around conference table", "training"),
     unsplashAsset("trn-10", "1557425955-df376b5903c8", "Trainer presenting competency cards during workshop", "training"),
   ],
+  biotech: [
+    unsplashAsset("bio-1", "1579154204601-01588f351e67", "Modern biotechnology laboratory lined with analytical instruments and researchers", "biotech"),
+    unsplashAsset("bio-2", "1576086213369-97a306d36557", "Fluorescence microscopy image of stained human cells for cancer immunotherapy research", "biotech"),
+    unsplashAsset("bio-3", "1532187643603-ba119ca4109e", "Gloved laboratory scientist pouring a reagent solution into a glass flask", "biotech"),
+    unsplashAsset("bio-4", "1581093588401-fbb62a02f120", "Research scientist wearing clear protective safety glasses inside a laboratory", "biotech"),
+    unsplashAsset("bio-5", "1530026405186-ed1f139313f8", "Anatomical heart model used in medical and life sciences research", "biotech"),
+    unsplashAsset("bio-6", "1583912267550-d974311a9a6e", "Sterile laboratory reagent bottles organized on a research shelf", "biotech"),
+    pexelsAsset("bio-7", "2280571", "Scientist holding a glass flask beside a microscope in a bright biotechnology laboratory", "biotech"),
+    pexelsAsset("bio-8", "3735747", "Laboratory researcher inspecting a biological sample tube while wearing nitrile gloves", "biotech"),
+  ],
 };
 
 export const totalImageCount: number = Object.values(imageLibrary).reduce(
@@ -440,7 +450,7 @@ export const images: Record<string, ImageAsset> = {
   architectureOffice: imageLibrary.workshops[0],
   legalOffice: imageLibrary.workshops[1],
   engineeringLab: imageLibrary.workshops[2],
-  biotechLab: imageLibrary.teamCelebrations[7],
+  biotechLab: imageLibrary.biotech[0],
   coffeeInterview: imageLibrary.networkingEvents[3],
   presentation: imageLibrary.networkingEvents[2],
   coworking: imageLibrary.coworkingSpaces[0],

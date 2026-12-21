@@ -1,5 +1,146 @@
 import type { Job } from "../types";
 
+/**
+ * Additional non-sample European life-science and biotech mandates.
+ * Shared with scripts/seed-jobs.ts (`seedExtraJobs`) so fixed document IDs,
+ * exact copy, and salaries stay synchronized.
+ */
+export const extraJobs: readonly Job[] = [
+  {
+    id: "solid-io-c-level-operator",
+    title: "C-Level Operator in Life Science",
+    company: "Solid IO",
+    companyName: "Solid IO",
+    companyOverview:
+      "Solid IO is a Helsinki-based University of Helsinki spinout founded in 2025 to personalize cancer treatment, starting with immunotherapies. Its technology tests how a patient's own tumor and immune cells respond to treatment options in a human-relevant model. The company reports technical proof of concept, clinical feasibility validation underway, €2 million raised, and work with its first paying customer.",
+    companyLogoUrl: "",
+    industry: "Life Sciences and Biotech",
+    location: "Remote (Europe), headquarters in Helsinki, Finland",
+    region: "International",
+    type: "Executive Search",
+    employmentType: "Full-time, co-founder level",
+    workMode: "Remote, with regular travel required",
+    salaryMin: 420000,
+    salaryMax: 560000,
+    salaryCurrency: "USD",
+    salaryUnit: "year",
+    salaryLabel: "$420,000 to $560,000",
+    postedDate: "2026-12-21",
+    applicationDeadline: "",
+    urgency: "Standard",
+    status: "open",
+    archived: false,
+    featured: false,
+    imageKey: "biotechLab",
+    jobImageUrl: "",
+    summary:
+      "This is a senior commercial and strategic leadership role working with the C-team to turn Solid IO's science into a business. The successful candidate would help decide financing, market focus, partnerships, commercialization, and the type of company Solid IO builds as it grows.",
+    roleOverview:
+      "This is a senior commercial and strategic leadership role working with the C-team to turn Solid IO's science into a business. The successful candidate would help decide financing, market focus, partnerships, commercialization, and the type of company Solid IO builds as it grows.",
+    responsibilities: [
+      "Turn the company's science into business",
+      "Build partnerships with pharma, biotech and diagnostics companies, leading cancer centers, and key opinion leaders",
+      "Design and execute the market access and commercialization path",
+      "Build and lead the commercial team as the company grows",
+      "Establish and maintain relationships with international investors",
+      "Help shape Solid IO's direction, growth, and future with the founding C-team",
+    ],
+    requiredExperience: [
+      "Experienced entrepreneurial commercial builder with a track record of turning scientific innovation into business",
+      "Experience finding customers, building partnerships, raising capital, opening markets, and creating commercial traction in an early-stage company or new business",
+      "Knowledge of the international life science sector",
+    ],
+    requiredQualifications: [
+      "Comfort working with investors, pharma and biotech companies, cancer centers, clinicians, and key opinion leaders",
+      "Ability to build trust, open doors, and convert relationships into results",
+    ],
+    requirements: [
+      "Comfort working with investors, pharma and biotech companies, cancer centers, clinicians, and key opinion leaders",
+      "Ability to build trust, open doors, and convert relationships into results",
+    ],
+    preferredQualifications: [
+      "Diagnostics experience is a strong plus, but not required",
+    ],
+    competenciesExpected: [
+      "Ambitious and curious",
+      "Comfortable with uncertainty",
+      "Willing to take ownership in an early-stage team",
+      "Builds trust and converts relationships into results",
+    ],
+    sample: false,
+  },
+  {
+    id: "forbion-vp-svp-rd",
+    title: "Vice President or Senior Vice President, Research and Development",
+    company: "Confidential (Forbion portfolio company)",
+    companyName: "Confidential (Forbion portfolio company)",
+    companyOverview:
+      "The employer is an unnamed Forbion portfolio company described as a science-led European biotech developing differentiated biologic medicines for serious diseases. It is advancing an innovative portfolio toward the clinic. The company is looking for a development-led scientific leader who can connect strong science with rigorous translational strategy and execution.",
+    companyLogoUrl: "",
+    industry: "Biotech and Biopharma",
+    location: "Europe, Remote",
+    region: "International",
+    type: "Executive Search",
+    employmentType: "Full-time",
+    workMode: "Remote",
+    salaryMin: 345000,
+    salaryMax: 390000,
+    salaryCurrency: "USD",
+    salaryUnit: "year",
+    salaryLabel: "$345,000 to $390,000",
+    postedDate: "2026-12-21",
+    applicationDeadline: "",
+    urgency: "Standard",
+    status: "open",
+    archived: false,
+    featured: false,
+    imageKey: "bio-7",
+    jobImageUrl: "",
+    summary:
+      "The Vice President or Senior Vice President, Research and Development will work closely with the Chief Scientific Officer and Discovery leadership to bridge research and development. The role owns translational strategy and programme progression from discovery and candidate selection through preclinical development and IND-enabling activities.",
+    roleOverview:
+      "The Vice President or Senior Vice President, Research and Development will work closely with the Chief Scientific Officer and Discovery leadership to bridge research and development. The role owns translational strategy and programme progression from discovery and candidate selection through preclinical development and IND-enabling activities.",
+    responsibilities: [
+      "Provide scientific and strategic leadership for programmes progressing from discovery through candidate selection, preclinical development, and IND-enabling activities",
+      "Partner with Discovery leadership so programmes transition with clear target product profiles, biological rationale, and development plans",
+      "Establish translational strategies covering mechanism of action, pharmacology, biomarkers, target engagement, efficacy, safety, and clinically relevant models",
+      "Ensure programmes are designed early for human translation and clinical differentiation",
+      "Identify critical scientific questions and development risks early",
+      "Provide scientific input into IND-enabling packages and regulatory submissions",
+      "Lead and develop Project Science Leads",
+      "Drive cross-functional teams against milestones, timelines, decision points, and stage gates",
+      "Work with the Chief Scientific Officer and Research Leadership Team on portfolio prioritisation, resource allocation, and investment decisions",
+      "Own scientific relationships with key contract research organizations and external research partners",
+      "Prepare scientific materials for senior leadership, the Board, partners, and external stakeholders",
+      "Represent the company's science with partners, advisors, key opinion leaders, and at scientific meetings",
+    ],
+    requiredExperience: [
+      "Approximately 15+ years of relevant research and development experience in biotech or biopharma",
+      "Deep expertise in immunology, ideally including human immunology, immune-mediated disease, inflammation, or tumour immunology",
+      "Demonstrated experience progressing therapeutic programmes through candidate selection and IND-enabling development",
+      "Strong translational science capability across human biology, biomarkers, pharmacology, target engagement, and clinically relevant models",
+      "Experience designing and interpreting in vitro, ex vivo, and in vivo studies supporting therapeutic development",
+      "Working knowledge of nonclinical safety, toxicology, bioanalytics, and regulatory requirements for IND or CTA submissions",
+      "Significant experience managing contract research organizations and specialist external partners",
+    ],
+    requiredQualifications: [
+      "PhD, MD-PhD, or equivalent advanced scientific training in immunology, tumour immunology, molecular or cell biology, pharmacology, or a related discipline",
+    ],
+    requirements: [
+      "PhD, MD-PhD, or equivalent advanced scientific training in immunology, tumour immunology, molecular or cell biology, pharmacology, or a related discipline",
+    ],
+    preferredQualifications: [
+      "Experience across more than one relevant biotech or pharmaceutical environment",
+    ],
+    competenciesExpected: [
+      "Strong programme and portfolio judgement, including stop or go decisions based on incomplete or evolving data",
+      "Ability to lead, motivate, and develop high-calibre scientific teams",
+      "Exceptional communication skills, from detailed scientific discussion through executive and Board-level dialogue",
+    ],
+    sample: false,
+  },
+];
+
 export const jobs: readonly Job[] = [
   {
     id: "pf-101",
@@ -421,9 +562,14 @@ export const jobs: readonly Job[] = [
       "Nine-month engagement with potential extension into a permanent leadership seat.",
     ],
   },
+  ...extraJobs,
 ];
 
 export const usIndustries: readonly string[] = Array.from(
+  new Set(jobs.filter((job) => job.region === "US").map((job) => job.industry)),
+).sort();
+
+export const allJobIndustries: readonly string[] = Array.from(
   new Set(jobs.map((job) => job.industry)),
 ).sort();
 

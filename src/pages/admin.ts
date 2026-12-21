@@ -2,7 +2,7 @@ import "../styles/main.css";
 import { onAuthStateChanged, signOut, type User } from "firebase/auth";
 import { startInactivitySignOut } from "../components/admin-auth-modal";
 import { CONTACT_EMAIL } from "../data/contact";
-import { usIndustries, jobTypes } from "../data/jobs";
+import { allJobIndustries, extraJobs, jobTypes } from "../data/jobs";
 import {
   getInitialsAvatarColor,
   getReviewInitials,
@@ -40,6 +40,7 @@ import {
   reorderSiteImagesDoc,
   saveJobDoc,
   saveSiteContentDoc,
+  seedExtraJobsToFirestore,
   setJobStatusDoc,
   SITE_IMAGE_CATEGORIES,
   SITE_IMAGE_PLACEMENTS,
@@ -141,6 +142,7 @@ const IMAGE_KEY_OPTIONS: readonly string[] = [
   "coworking",
   "mentoring",
   "training",
+  "biotechLab",
 ];
 
 interface UndoToastState {
@@ -407,6 +409,7 @@ function createBlankJob(): Job {
     workMode: "Remote",
     salaryMin: 120000,
     salaryMax: 160000,
+    salaryCurrency: "USD",
     salaryUnit: "year",
     salaryNote: "base + eligible incentive compensation",
     salaryLabel: "$120,000 – $160,000",
@@ -721,7 +724,7 @@ function renderJobsTab(): string {
             <div class="form-field">
               <label class="form-label" for="job-f-industry">Industry</label>
               <select id="job-f-industry" name="industry" class="form-select">
-                ${usIndustries
+                ${allJobIndustries
                   .map(
                     (ind) =>
                       `<option value="${escapeHtml(ind)}"${j.industry === ind ? " selected" : ""}>${escapeHtml(ind)}</option>`,
@@ -764,6 +767,7 @@ function renderJobsTab(): string {
                 <option value="Remote"${j.workMode === "Remote" ? " selected" : ""}>Remote</option>
                 <option value="Hybrid"${j.workMode === "Hybrid" ? " selected" : ""}>Hybrid</option>
                 <option value="On-site"${j.workMode === "On-site" ? " selected" : ""}>On-site</option>
+                <option value="Remote, with regular travel required"${j.workMode === "Remote, with regular travel required" ? " selected" : ""}>Remote, with regular travel required</option>
               </select>
             </div>
           </div>
@@ -835,9 +839,15 @@ function renderJobsTab(): string {
             <div class="form-field">
               <label class="form-label" for="job-f-imgkey">Fallback Image Category</label>
               <select id="job-f-imgkey" name="imageKey" class="form-select">
-                ${IMAGE_KEY_OPTIONS.map(
-                  (k) => `<option value="${k}"${j.imageKey === k ? " selected" : ""}>${k}</option>`,
-                ).join("")}
+                ${(
+                  IMAGE_KEY_OPTIONS.includes(j.imageKey)
+                    ? IMAGE_KEY_OPTIONS
+                    : [j.imageKey, ...IMAGE_KEY_OPTIONS]
+                )
+                  .map(
+                    (k) => `<option value="${escapeHtml(k)}"${j.imageKey === k ? " selected" : ""}>${escapeHtml(k)}</option>`,
+                  )
+                  .join("")}
               </select>
             </div>
             <div class="form-field">
@@ -938,6 +948,11 @@ function renderJobsTab(): string {
       </div>
       <div class="admin-head-actions">
         <input id="admin-job-search" type="search" class="form-input admin-search-input" placeholder="Search jobs..." value="${escapeHtml(state.jobSearch)}" />
+        ${
+          extraJobs.some((ej) => !state.jobs.some((j) => j.id === ej.id))
+            ? `<button type="button" class="btn btn-outline btn-sm" data-seed-extra-jobs>Seed Europe roles</button>`
+            : ""
+        }
         <button type="button" class="btn btn-primary btn-sm" data-create-job>+ New Job</button>
       </div>
     </div>
@@ -2905,6 +2920,29 @@ function bindEvents(root: HTMLElement): void {
     renderShell(root);
   });
 
+  root.querySelector<HTMLButtonElement>("[data-seed-extra-jobs]")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget as HTMLButtonElement;
+    btn.disabled = true;
+    try {
+      const { created, skipped } = await seedExtraJobsToFirestore();
+      if (created.length > 0) {
+        audit(
+          "Seeded Europe roles",
+          "job",
+          created.join(","),
+          created.length === 1 ? created[0] : `${created.length} European biotech roles`,
+          `Created: ${created.join(", ")}${skipped.length ? ` | Skipped: ${skipped.join(", ")}` : ""}`,
+        );
+        showBanner("success", `Added ${created.length} Europe role${created.length === 1 ? "" : "s"} to Firestore.`);
+      } else {
+        showBanner("success", "Both Europe roles are already in Firestore.");
+      }
+    } catch (err) {
+      showBanner("error", getReadableFirebaseError(err));
+      btn.disabled = false;
+    }
+  });
+
   root.querySelectorAll("[data-cancel-job-edit]").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.editingJobId = null;
@@ -3170,6 +3208,7 @@ function bindEvents(root: HTMLElement): void {
         workMode: (String(fd.get("workMode") ?? "Remote") as Job["workMode"]),
         salaryMin,
         salaryMax,
+        salaryCurrency: state.jobDraft?.salaryCurrency || "USD",
         salaryUnit,
         salaryNote: String(fd.get("salaryNote") ?? "").trim(),
         salaryLabel: computeSalaryLabel(salaryMin, salaryMax, salaryUnit, rawLabel),

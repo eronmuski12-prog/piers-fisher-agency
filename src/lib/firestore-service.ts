@@ -24,7 +24,7 @@ import {
 } from "firebase/storage";
 import type { User } from "firebase/auth";
 import { DEFAULT_SITE_CONTENT } from "../data/site-defaults";
-import { jobs as localSeedJobs } from "../data/jobs";
+import { extraJobs, jobs as localSeedJobs } from "../data/jobs";
 import { liveActivityItems, REVIEW_PHOTO_MAX_BYTES, REVIEW_TEXT_MAX } from "../data/reviews";
 import type {
   ActivityTickerItem,
@@ -178,6 +178,7 @@ export function normalizeJobDoc(id: string, raw: Partial<Job>): Job {
     workMode: raw.workMode ?? "Remote",
     salaryMin,
     salaryMax,
+    salaryCurrency: clampStr(raw.salaryCurrency || "USD", 12),
     salaryUnit,
     salaryNote: clampStr(raw.salaryNote ?? "", 300),
     salaryLabel: clampStr(raw.salaryLabel || defaultSalaryLabel, 160),
@@ -396,6 +397,57 @@ export async function saveJobDoc(job: Omit<Job, "id">, existingId?: string): Pro
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, JOBS_COL);
   }
+}
+
+/**
+ * Idempotently seeds the two non-sample European life-science/biotech job postings
+ * (`solid-io-c-level-operator` and `forbion-vp-svp-rd`) using fixed document IDs.
+ * Skips any document that already exists so admin edits are never overwritten.
+ */
+export async function seedExtraJobsToFirestore(): Promise<{
+  created: string[];
+  skipped: string[];
+}> {
+  if (!db) {
+    throw new Error("Firebase is not configured.");
+  }
+  const created: string[] = [];
+  const skipped: string[] = [];
+  const today = new Date().toISOString().slice(0, 10);
+
+  for (const job of extraJobs) {
+    const refDoc = doc(db, JOBS_COL, job.id);
+    const path = `${JOBS_COL}/${job.id}`;
+    try {
+      const existingSnap = await getDoc(refDoc);
+      if (existingSnap.exists()) {
+        skipped.push(job.id);
+        continue;
+      }
+      const normalized = normalizeJobDoc(job.id, {
+        ...job,
+        postedDate: today,
+        status: "open",
+        urgency: "Standard",
+        featured: false,
+        archived: false,
+        applicationDeadline: "",
+        companyLogoUrl: "",
+        sample: false,
+      });
+      const fields = toFirestoreJobPayload(normalized);
+      await setDoc(refDoc, {
+        ...fields,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      created.push(job.id);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, path);
+    }
+  }
+
+  return { created, skipped };
 }
 
 export async function updateJobFields(

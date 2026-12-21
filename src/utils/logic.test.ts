@@ -8,7 +8,7 @@ import {
   imageLibrary,
   totalImageCount,
 } from "../data/images";
-import { jobs } from "../data/jobs";
+import { extraJobs, jobs } from "../data/jobs";
 import { blogPosts } from "../data/posts";
 import {
   filterAndSortReviews,
@@ -67,8 +67,87 @@ test("international roles appear only when selected via location filter", () => 
     type: "",
     sort: "newest",
   });
-  assert.equal(allIntl.length, 4);
+  assert.equal(allIntl.length, 6);
   assert.ok(allIntl.every((job) => job.region === "International"));
+
+  const europe = filterAndSortJobs(jobs, {
+    search: "",
+    industry: "",
+    location: "Europe",
+    type: "",
+    sort: "newest",
+  });
+  assert.ok(europe.some((j) => j.id === "solid-io-c-level-operator"));
+  assert.ok(europe.some((j) => j.id === "forbion-vp-svp-rd"));
+
+  const finland = filterAndSortJobs(jobs, {
+    search: "",
+    industry: "",
+    location: "Finland",
+    type: "",
+    sort: "newest",
+  });
+  assert.deepEqual(finland.map((j) => j.id), ["solid-io-c-level-operator"]);
+
+  const helsinki = filterAndSortJobs(jobs, {
+    search: "",
+    industry: "",
+    location: "Helsinki",
+    type: "",
+    sort: "newest",
+  });
+  assert.deepEqual(helsinki.map((j) => j.id), ["solid-io-c-level-operator"]);
+
+  const remoteEurope = filterAndSortJobs(jobs, {
+    search: "",
+    industry: "",
+    location: "Remote (Europe)",
+    type: "",
+    sort: "newest",
+  });
+  assert.ok(remoteEurope.some((j) => j.id === "solid-io-c-level-operator"));
+  assert.ok(remoteEurope.some((j) => j.id === "forbion-vp-svp-rd"));
+});
+
+test("extra Europe life-science jobs preserve exact copy, salaries, IDs, and non-sample status", () => {
+  assert.equal(extraJobs.length, 2);
+  const solid = extraJobs.find((j) => j.id === "solid-io-c-level-operator");
+  const forbion = extraJobs.find((j) => j.id === "forbion-vp-svp-rd");
+  assert.ok(solid && forbion);
+
+  assert.equal(solid.sample, false);
+  assert.equal(solid.status, "open");
+  assert.equal(solid.urgency, "Standard");
+  assert.equal(solid.featured, false);
+  assert.equal(solid.applicationDeadline, "");
+  assert.equal(solid.companyLogoUrl, "");
+  assert.equal(solid.salaryCurrency, "USD");
+  assert.equal(solid.salaryLabel, "$420,000 to $560,000");
+  assert.ok(solid.companyOverview?.includes("€2 million"));
+  assert.equal(solid.responsibilities.length, 6);
+  assert.equal(solid.requiredExperience?.length, 3);
+  assert.equal(solid.requiredQualifications?.length, 2);
+  assert.equal(solid.preferredQualifications?.length, 1);
+  assert.equal(solid.competenciesExpected?.length, 4);
+
+  assert.equal(forbion.sample, false);
+  assert.equal(forbion.status, "open");
+  assert.equal(forbion.urgency, "Standard");
+  assert.equal(forbion.featured, false);
+  assert.equal(forbion.applicationDeadline, "");
+  assert.equal(forbion.companyLogoUrl, "");
+  assert.equal(forbion.salaryCurrency, "USD");
+  assert.equal(forbion.salaryLabel, "$345,000 to $390,000");
+  assert.ok(forbion.roleOverview?.includes("programme"));
+  assert.ok(forbion.responsibilities.some((r) => r.includes("prioritisation")));
+  assert.ok(forbion.requiredExperience?.some((r) => r.includes("tumour")));
+  assert.ok(forbion.competenciesExpected?.some((c) => c.includes("judgement")));
+  assert.ok(forbion.competenciesExpected?.some((c) => c.includes("high-calibre")));
+  assert.equal(forbion.responsibilities.length, 12);
+  assert.equal(forbion.requiredExperience?.length, 7);
+  assert.equal(forbion.requiredQualifications?.length, 1);
+  assert.equal(forbion.preferredQualifications?.length, 1);
+  assert.equal(forbion.competenciesExpected?.length, 3);
 });
 
 test("salary sort orders annualized compensation accurately", () => {
@@ -134,7 +213,7 @@ test("blog posts contain unique non-empty slugs and sections", () => {
   assert.ok(blogPosts.every((p) => p.sections.length >= 2 && p.readTime.includes("min")));
 });
 
-test("image library has 250+ distinct images across all 22 recruiting categories", () => {
+test("image library has 250+ distinct images across all 23 recruiting and biotech categories", () => {
   const expectedCategories: ImageCategory[] = [
     "interviews",
     "handshakes",
@@ -158,6 +237,7 @@ test("image library has 250+ distinct images across all 22 recruiting categories
     "mentoring",
     "conferences",
     "training",
+    "biotech",
   ];
   assert.ok(totalImageCount >= 250, `expected >= 250 images, got ${totalImageCount}`);
   const allUrls = Object.values(imageLibrary).flat().map((a) => a.baseUrl);

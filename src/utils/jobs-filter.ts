@@ -32,22 +32,68 @@ function annualizedMidpoint(job: Job): number {
   return job.salaryUnit === "hour" ? mid * 2080 : mid;
 }
 
+const EUROPE_LOCATION_TOKENS = [
+  "europe",
+  "finland",
+  "helsinki",
+  "london",
+  "uk",
+  "united kingdom",
+  "zurich",
+  "switzerland",
+  "munich",
+  "germany",
+  "france",
+  "paris",
+  "netherlands",
+  "amsterdam",
+  "stockholm",
+  "sweden",
+  "copenhagen",
+  "denmark",
+  "dublin",
+  "ireland",
+] as const;
+
+export function matchesLocationFilter(job: Job, selectedLocation: string): boolean {
+  const target = selectedLocation.trim();
+  if (!target) {
+    return job.region === "US";
+  }
+  if (target === "__international__") {
+    return job.region === "International";
+  }
+  const locLower = job.location.toLowerCase();
+  const targetLower = target.toLowerCase();
+  if (targetLower === "europe") {
+    return (
+      job.region === "International" &&
+      EUROPE_LOCATION_TOKENS.some((token) => locLower.includes(token))
+    );
+  }
+  if (targetLower === "finland") {
+    return locLower.includes("finland");
+  }
+  if (targetLower === "helsinki") {
+    return locLower.includes("helsinki");
+  }
+  if (targetLower === "remote (europe)") {
+    return (
+      locLower.includes("remote (europe)") ||
+      (locLower.includes("europe") && locLower.includes("remote"))
+    );
+  }
+  return job.location === target;
+}
+
 export function filterAndSortJobs(allJobs: readonly Job[], state: JobFilterState): Job[] {
   const query = state.search.trim().toLowerCase();
   const selectedLocation = state.location.trim();
 
   const filtered = allJobs.filter((job) => {
     // Default job board strictly displays US positions unless an international location
-    // or the "International" option is explicitly chosen in the location filter.
-    if (!selectedLocation) {
-      if (job.region !== "US") {
-        return false;
-      }
-    } else if (selectedLocation === "__international__") {
-      if (job.region !== "International") {
-        return false;
-      }
-    } else if (job.location !== selectedLocation) {
+    // or region filter (e.g. Europe, Finland, Helsinki, Remote (Europe)) is explicitly chosen.
+    if (!matchesLocationFilter(job, selectedLocation)) {
       return false;
     }
 
@@ -63,9 +109,12 @@ export function filterAndSortJobs(allJobs: readonly Job[], state: JobFilterState
       const haystack = [
         job.title,
         job.company,
+        job.companyName ?? "",
+        job.companyOverview ?? "",
         job.industry,
         job.location,
         job.summary,
+        job.roleOverview ?? "",
         job.type,
         job.workMode,
       ]

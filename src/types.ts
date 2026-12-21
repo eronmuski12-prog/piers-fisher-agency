@@ -34,7 +34,8 @@ export type ImageCategory =
   | "candidatesAtLaptops"
   | "mentoring"
   | "conferences"
-  | "training";
+  | "training"
+  | "biotech";
 
 export interface ImageAsset {
   readonly id: string;
@@ -103,7 +104,9 @@ export type JobIndustry =
   | "Legal & Compliance"
   | "Architecture & Engineering"
   | "Consumer & Retail"
-  | "Private Equity";
+  | "Private Equity"
+  | "Life Sciences and Biotech"
+  | "Biotech and Biopharma";
 
 export type JobType = "Executive Search" | "Permanent" | "Contract" | "Advisory";
 export type JobRegion = "US" | "International";
@@ -122,9 +125,10 @@ export interface Job {
   readonly region: JobRegion;
   readonly type: JobType;
   readonly employmentType?: string;
-  readonly workMode: "On-site" | "Hybrid" | "Remote";
+  readonly workMode: "On-site" | "Hybrid" | "Remote" | "Remote, with regular travel required";
   readonly salaryMin: number;
   readonly salaryMax: number;
+  readonly salaryCurrency?: string;
   readonly salaryUnit: "year" | "hour";
   readonly salaryNote?: string;
   readonly salaryLabel: string;

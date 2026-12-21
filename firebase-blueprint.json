@@ -38,7 +38,9 @@
             "Legal & Compliance",
             "Architecture & Engineering",
             "Consumer & Retail",
-            "Private Equity"
+            "Private Equity",
+            "Life Sciences and Biotech",
+            "Biotech and Biopharma"
           ]
         },
         "location": { "type": "string", "minLength": 1, "maxLength": 200 },
@@ -48,9 +50,13 @@
           "enum": ["Executive Search", "Permanent", "Contract", "Advisory"]
         },
         "employmentType": { "type": "string", "maxLength": 100 },
-        "workMode": { "type": "string", "enum": ["On-site", "Hybrid", "Remote"] },
+        "workMode": {
+          "type": "string",
+          "enum": ["On-site", "Hybrid", "Remote", "Remote, with regular travel required"]
+        },
         "salaryMin": { "type": "number" },
         "salaryMax": { "type": "number" },
+        "salaryCurrency": { "type": "string", "maxLength": 12 },
         "salaryUnit": { "type": "string", "enum": ["year", "hour"] },
         "salaryNote": { "type": "string", "maxLength": 300 },
         "salaryLabel": { "type": "string", "minLength": 1, "maxLength": 160 },
