@@ -263,7 +263,7 @@ export const imageLibrary: Record<ImageCategory, readonly ImageAsset[]> = {
     pexelsAsset("cel-13", "3184431", "Close-up of team hands united in commitment", "teamCelebrations"),
   ],
   portraits: [
-    unsplashAsset("por-1", "1560250097-0b93528c311a", "Portrait of Piers Fisher, Founder and Managing Partner", "portraits", true),
+    unsplashAsset("por-1", "1560250097-0b93528c311a", "Portrait of a senior executive director", "portraits", true),
     unsplashAsset("por-2", "1573497019940-1c28c88b4f3e", "Portrait of a senior executive search partner", "portraits", true),
     unsplashAsset("por-3", "1519085360753-af0119f7cbe7", "Portrait of a corporate director in a tailored suit", "portraits", true),
     unsplashAsset("por-4", "1580489944761-15a19d654956", "Portrait of a smiling technology executive", "portraits", true),
@@ -455,7 +455,7 @@ export const images: Record<string, ImageAsset> = {
   teamHuddle: imageLibrary.onboarding[4],
   founderPiers: {
     id: "founder-piers-local",
-    baseUrl: "/assets/aistudio/image_84f13c62.png",
+    baseUrl: "/assets/aistudio/image_f1382455.png",
     alt: "Piers Fisher, Founder & Managing Partner of Piers Fisher Agency",
     width: 1024,
     height: 1024,
