@@ -333,7 +333,13 @@ body.tab-hidden .kb-zoom,
   animation: marquee-scroll 38s linear infinite;
 }
 
-.live-ticker-band:hover .live-ticker-track {
+.live-ticker-track[data-ticker-engine="infinite"] {
+  animation: none;
+  will-change: transform;
+}
+
+.live-ticker-band:hover .live-ticker-track,
+.live-ticker-band:focus-within .live-ticker-track {
   animation-play-state: paused;
 }
 

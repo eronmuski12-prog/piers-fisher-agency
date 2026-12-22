@@ -1,8 +1,5 @@
-import {
-  CONTACT_EMAIL,
-  CONTACT_EMAIL_ARIA_LABEL,
-  CONTACT_MAILTO,
-} from "../data/contact";
+import type { UploadTask } from "firebase/storage";
+import { CONTACT_PAGE_PATH } from "../data/contact";
 import { getReadableFirebaseError, isFirebaseConfigured } from "../lib/firebase";
 import {
   submitApplicationDoc,
@@ -35,7 +32,7 @@ import {
   renderHoneypotFieldHtml,
 } from "../utils/security";
 import { readStorage, removeStorage, writeStorage } from "../utils/storage";
-import { validateResumeFile } from "../utils/validation";
+import { formatFileSize, validateDocumentFileBytes, validateResumeFile } from "../utils/validation";
 
 const DRAFT_STORAGE_KEY = "pf-job-seeker-draft-v1";
 const SUMMARY_MAX = 1500;
@@ -167,7 +164,7 @@ export function mountJobSeekerForm(options: JobSeekerFormOptions): void {
   };
 
   const renderResumeNote = (): string =>
-    `<p class="resume-gentle-note">No resume? You can still submit. A resume helps us match you faster, and you can also email it to <a href="${CONTACT_MAILTO}" aria-label="${CONTACT_EMAIL_ARIA_LABEL}">${CONTACT_EMAIL}</a> later.</p>`;
+    `<p class="resume-gentle-note">You can attach your resume below (PDF, DOC, or DOCX, up to 5 MB).</p>`;
 
   const renderProgress = (): string => {
     const labels = [
@@ -580,7 +577,10 @@ export function mountJobSeekerForm(options: JobSeekerFormOptions): void {
           </div>
           <span class="form-error" data-seeker-file-error hidden></span>
           <div class="app-upload-progress" data-upload-progress hidden>
-            <span data-upload-status>Uploading resume...</span>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;">
+              <span data-upload-status>Uploading resume...</span>
+              <button type="button" class="btn btn-outline btn-xs" data-upload-cancel>Cancel</button>
+            </div>
             <div class="app-progress-bar"><div class="app-progress-fill" data-upload-fill style="width:0%"></div></div>
           </div>
           ${!resumeFile ? renderResumeNote() : ""}
@@ -852,7 +852,7 @@ export function mountJobSeekerForm(options: JobSeekerFormOptions): void {
         </div>
         <p class="form-email-note" style="margin-top:1rem;">
           Protected under our <a href="/privacy">Privacy Notice</a>.
-          Questions? Email <a href="${CONTACT_MAILTO}" aria-label="${CONTACT_EMAIL_ARIA_LABEL}">${CONTACT_EMAIL}</a>.
+          Questions? Use our <a href="${CONTACT_PAGE_PATH}">contact form</a>.
         </p>
       </form>
     `;
@@ -975,7 +975,7 @@ export function mountJobSeekerForm(options: JobSeekerFormOptions): void {
       const fileError = form.querySelector<HTMLElement>("[data-seeker-file-error]");
       const clearBtn = form.querySelector<HTMLButtonElement>("[data-clear-resume]");
 
-      const applyFile = (file: File | null): void => {
+      const applyFile = async (file: File | null): Promise<void> => {
         if (!file) {
           resumeFile = null;
           if (fileLabel) fileLabel.hidden = true;
@@ -986,14 +986,14 @@ export function mountJobSeekerForm(options: JobSeekerFormOptions): void {
           }
           return;
         }
-        const err = validateResumeFile(file);
-        if (err) {
+        const check = await validateDocumentFileBytes(file);
+        if (!check.valid) {
           resumeFile = null;
           if (fileLabel) fileLabel.hidden = true;
           if (clearBtn) clearBtn.hidden = true;
           if (fileError) {
             fileError.hidden = false;
-            fileError.textContent = err;
+            fileError.textContent = check.error || "Only PDF, DOC, and DOCX files up to 5 MB are allowed.";
           }
           return;
         }
@@ -1004,15 +1004,15 @@ export function mountJobSeekerForm(options: JobSeekerFormOptions): void {
         }
         if (fileLabel) {
           fileLabel.hidden = false;
-          fileLabel.textContent = `${file.name} (${Math.max(1, Math.round(file.size / 1024))} KB)`;
+          fileLabel.textContent = `${file.name} (${formatFileSize(file.size)})`;
         }
         if (clearBtn) clearBtn.hidden = false;
       };
 
-      fileInput?.addEventListener("change", () => applyFile(fileInput.files?.[0] ?? null));
+      fileInput?.addEventListener("change", () => void applyFile(fileInput.files?.[0] ?? null));
       clearBtn?.addEventListener("click", () => {
         if (fileInput) fileInput.value = "";
-        applyFile(null);
+        void applyFile(null);
       });
       if (dropzone) {
         ["dragenter", "dragover"].forEach((evt) =>
@@ -1070,6 +1070,13 @@ export function mountJobSeekerForm(options: JobSeekerFormOptions): void {
       }
       showError("");
 
+      let activeUploadTask: UploadTask | null = null;
+      const uploadCancelBtn = form.querySelector<HTMLButtonElement>("[data-upload-cancel]");
+      const onCancelUpload = (): void => {
+        activeUploadTask?.cancel();
+      };
+      uploadCancelBtn?.addEventListener("click", onCancelUpload, { once: true });
+
       try {
         let uploaded = {
           url: "",
@@ -1081,10 +1088,17 @@ export function mountJobSeekerForm(options: JobSeekerFormOptions): void {
 
         if (resumeFile) {
           if (uploadBox) uploadBox.hidden = false;
-          uploaded = await uploadResumeFile(resumeFile, (pct) => {
-            if (uploadFill) uploadFill.style.width = `${pct}%`;
-            if (uploadStatus) uploadStatus.textContent = `Uploading resume... ${pct}%`;
-          });
+          uploaded = await uploadResumeFile(
+            resumeFile,
+            (pct) => {
+              if (uploadFill) uploadFill.style.width = `${pct}%`;
+              if (uploadStatus) uploadStatus.textContent = `Uploading resume... ${pct}%`;
+            },
+            (task) => {
+              activeUploadTask = task;
+            },
+          );
+          activeUploadTask = null;
         }
 
         const referenceNumber = generateReferenceNumber("PFS");

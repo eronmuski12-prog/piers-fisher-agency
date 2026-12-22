@@ -1,5 +1,5 @@
 import { initializeApp, type FirebaseApp } from "firebase/app";
-import { getAuth, GoogleAuthProvider, type Auth } from "firebase/auth";
+import { getAuth, type Auth } from "firebase/auth";
 import {
   doc,
   getDocFromServer,
@@ -7,10 +7,9 @@ import {
   initializeFirestore,
   type Firestore,
 } from "firebase/firestore";
+import { getFunctions, type Functions } from "firebase/functions";
 import { getStorage, type FirebaseStorage } from "firebase/storage";
 import appletFirebaseConfig from "../../firebase-applet-config.json";
-
-export const BOOTSTRAPPED_ADMIN_EMAIL = "eronmuski12@gmail.com";
 
 const firebaseConfig = {
   apiKey: (appletFirebaseConfig.apiKey || import.meta.env.VITE_FIREBASE_API_KEY || "").trim(),
@@ -21,8 +20,6 @@ const firebaseConfig = {
   appId: (appletFirebaseConfig.appId || import.meta.env.VITE_FIREBASE_APP_ID || "").trim(),
   firestoreDatabaseId: (appletFirebaseConfig.firestoreDatabaseId || "").trim(),
 };
-
-export const ADMIN_UID = (import.meta.env.VITE_FIREBASE_ADMIN_UID ?? "").trim();
 
 export const isFirebaseConfigured = Boolean(
   firebaseConfig.apiKey &&
@@ -35,6 +32,7 @@ let appInstance: FirebaseApp | null = null;
 let authInstance: Auth | null = null;
 let dbInstance: Firestore | null = null;
 let storageInstance: FirebaseStorage | null = null;
+let functionsInstance: Functions | null = null;
 
 if (isFirebaseConfigured) {
   appInstance = initializeApp(firebaseConfig);
@@ -65,14 +63,18 @@ if (isFirebaseConfigured) {
   } catch {
     storageInstance = null;
   }
+  try {
+    functionsInstance = getFunctions(appInstance);
+  } catch {
+    functionsInstance = null;
+  }
 }
 
 export const firebaseApp = appInstance;
 export const auth = authInstance;
 export const db = dbInstance;
 export const storage = storageInstance;
-export const googleProvider = new GoogleAuthProvider();
-googleProvider.setCustomParameters({ prompt: "select_account" });
+export const functions = functionsInstance;
 
 export const DEFAULT_SITE_CONTENT_DOC_ID = "main";
 
@@ -176,43 +178,57 @@ export function getReadableFirebaseError(error: unknown): string {
   }
 
   if (!isFirebaseConfigured) {
-    return "Firebase is not configured yet. Please complete setup or email us directly.";
+    return "Service is temporarily unavailable. Please try again shortly.";
   }
 
   switch (code) {
     case "permission-denied":
-      return "You do not have permission to complete this action. Please sign in with the authorized admin account.";
+    case "functions/permission-denied":
+      return "Access denied. You do not have permission to complete this action.";
+    case "functions/unauthenticated":
+      return "Please sign in again to continue.";
+    case "functions/not-found":
+      return "Team management service is not deployed yet. Deploy Cloud Functions from /functions on a Firebase Blaze plan.";
+    case "functions/already-exists":
+      return "An account with this email address already exists.";
+    case "functions/failed-precondition":
+    case "functions/invalid-argument":
+      return parsedMessage || "Please check your entries and try again.";
     case "unavailable":
     case "network-request-failed":
+    case "auth/network-request-failed":
       return "Unable to reach the server right now. Check your internet connection and try again.";
-    case "auth/popup-closed-by-user":
-      return "Sign-in window was closed before completing login.";
-    case "auth/popup-blocked":
-      return "Pop-up was blocked by your browser. Allow pop-ups for this site and try again.";
-    case "auth/unauthorized-domain":
-      return "This domain is not yet authorized for Google Sign-In in Firebase Authentication.";
     case "auth/operation-not-allowed":
-      return "This sign-in method is not enabled in the Firebase Console yet. Use Google Sign-In or enable Email/Password in Firebase Authentication.";
+      return "Email/Password sign-in is not enabled in Firebase Authentication yet.";
     case "auth/invalid-credential":
     case "auth/wrong-password":
     case "auth/user-not-found":
-      return "Invalid email or password.";
+      return "Incorrect email or password";
+    case "auth/user-disabled":
+      return "Access denied";
     case "auth/too-many-requests":
-      return "Too many sign-in attempts. Please wait a few minutes and try again.";
+      return "Too many attempts, try again later";
     case "auth/invalid-email":
       return "Please enter a valid email address.";
+    case "auth/requires-recent-login":
+      return "For security, please sign out and sign back in before changing your password.";
+    case "auth/weak-password":
+      return "Choose a stronger password (at least 10 characters).";
     case "storage/unauthorized":
-      return "Resume upload was blocked by storage rules. Ensure the file is PDF, DOC, or DOCX and under 5 MB, or submit without a file and email your resume directly.";
+      return "Upload was blocked by storage rules. Check that your file matches the allowed type and is 5 MB or smaller.";
     case "storage/canceled":
-      return "Resume upload was canceled.";
+      return "Upload was canceled.";
     case "storage/quota-exceeded":
-      return "Storage quota exceeded. Please submit without a file and email your resume directly.";
+      return "Storage quota exceeded. Please try again later.";
     case "resource-exhausted":
-      return "Service quota reached temporarily. Please try again tomorrow or email us directly.";
+      return "Service quota reached temporarily. Please try again later.";
     default:
       if (/offline/i.test(parsedMessage)) {
-        return "You appear to be offline. Please reconnect and submit again.";
+        return "You appear to be offline. Please reconnect and try again.";
       }
-      return parsedMessage || "Something went wrong. Please try again or email us directly.";
+      if (/internal/i.test(code) && /functions/.test(code)) {
+        return "Team management service encountered an error. Verify Cloud Functions are deployed and configured.";
+      }
+      return parsedMessage || "Something went wrong. Please try again.";
   }
 }

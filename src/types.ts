@@ -95,6 +95,8 @@ export interface ActivityTickerItem {
   readonly label: string;
   readonly detail: string;
   readonly timeAgo: string;
+  readonly ageMinutes?: number;
+  readonly isDynamic?: boolean;
 }
 
 export type JobIndustry =
@@ -111,20 +113,29 @@ export type JobIndustry =
 export type JobType = "Executive Search" | "Permanent" | "Contract" | "Advisory";
 export type JobRegion = "US" | "International";
 export type JobUrgency = "Standard" | "Urgent" | "Critical";
-export type JobStatus = "open" | "filled" | "on_hold" | "closed";
+export type JobStatus = "draft" | "open" | "filled" | "on_hold" | "closed";
+
+export interface JobAdditionalSection {
+  readonly heading: string;
+  readonly content: string;
+}
 
 export interface Job {
   readonly id: string;
+  readonly slug?: string;
   readonly title: string;
   readonly company: string;
   readonly companyName?: string;
   readonly companyOverview?: string;
   readonly companyLogoUrl?: string;
+  readonly companyLogoStoragePath?: string;
   readonly industry: JobIndustry;
   readonly location: string;
+  readonly locationNote?: string;
   readonly region: JobRegion;
   readonly type: JobType;
   readonly employmentType?: string;
+  readonly employmentNote?: string;
   readonly workMode: "On-site" | "Hybrid" | "Remote" | "Remote, with regular travel required";
   readonly salaryMin: number;
   readonly salaryMax: number;
@@ -132,6 +143,7 @@ export interface Job {
   readonly salaryUnit: "year" | "hour";
   readonly salaryNote?: string;
   readonly salaryLabel: string;
+  readonly salaryDisplay?: string;
   readonly postedDate: string;
   readonly applicationDeadline?: string;
   readonly urgency?: JobUrgency;
@@ -144,6 +156,7 @@ export interface Job {
   readonly featured?: boolean;
   readonly imageKey: string;
   readonly jobImageUrl?: string;
+  readonly jobImageStoragePath?: string;
   readonly summary: string;
   readonly roleOverview?: string;
   readonly responsibilities: readonly string[];
@@ -152,9 +165,68 @@ export interface Job {
   readonly requiredExperience?: readonly string[];
   readonly preferredQualifications?: readonly string[];
   readonly competenciesExpected?: readonly string[];
+  readonly additionalSections?: readonly JobAdditionalSection[];
   readonly sample?: boolean;
   readonly createdAt?: number;
   readonly updatedAt?: number;
+}
+
+export type JobFieldStatus = "found" | "inferred" | "missing";
+
+export interface JobParseWarning {
+  readonly code: string;
+  readonly field?: string;
+  readonly message: string;
+  readonly removedText?: string;
+}
+
+export interface JobPrivate {
+  readonly jobId: string;
+  readonly internalNotes: string;
+  readonly descriptionRaw: string;
+  readonly parseWarnings: readonly JobParseWarning[];
+  readonly updatedAt?: number;
+}
+
+export interface ParsedJob {
+  readonly title: string;
+  readonly companyName: string;
+  readonly location: string;
+  readonly locationNote: string;
+  readonly region: JobRegion;
+  readonly workMode: Job["workMode"];
+  readonly type: JobType;
+  readonly employmentType: string;
+  readonly employmentNote: string;
+  readonly industry: JobIndustry;
+  readonly imageKey: string;
+  readonly salaryMin: number;
+  readonly salaryMax: number;
+  readonly salaryCurrency: string;
+  readonly salaryUnit: "year" | "hour";
+  readonly salaryDisplay: string;
+  readonly salaryNote: string;
+  readonly applicationDeadline: string;
+  readonly companyOverview: string;
+  readonly roleOverview: string;
+  readonly responsibilities: readonly string[];
+  readonly requiredExperience: readonly string[];
+  readonly requiredQualifications: readonly string[];
+  readonly requiredCombined: readonly string[];
+  readonly preferredQualifications: readonly string[];
+  readonly competenciesExpected: readonly string[];
+  readonly benefits: readonly string[];
+  readonly additionalSections: readonly JobAdditionalSection[];
+  readonly internalNotes: string;
+  readonly slug: string;
+  readonly fieldStatus: Record<string, JobFieldStatus>;
+  readonly warnings: readonly JobParseWarning[];
+  readonly removedSentences: readonly string[];
+  readonly detectedCount: number;
+  readonly totalTrackedFields: number;
+  readonly confidence: number;
+  readonly duplicateOfId?: string;
+  readonly duplicateOfTitle?: string;
 }
 
 export interface JobFilterState {
@@ -320,6 +392,34 @@ export interface SiteImage {
   readonly updatedAt?: number;
 }
 
+export type AdminRole = "owner" | "member";
+
+export interface AdminMember {
+  readonly id: string;
+  readonly name: string;
+  readonly email: string;
+  readonly role: AdminRole;
+  readonly active: boolean;
+  readonly createdAt: number;
+  readonly createdBy: string;
+  readonly lastLoginAt: number;
+}
+
+export interface ResumeUploadRecord {
+  readonly id: string;
+  readonly referenceNumber: string;
+  readonly resumeUrl: string;
+  readonly resumeStoragePath: string;
+  readonly resumeFileName: string;
+  readonly resumeContentType: string;
+  readonly resumeSizeBytes: number;
+  readonly matchedApplicationId?: string;
+  readonly read: boolean;
+  readonly website?: string;
+  readonly createdAt: number;
+  readonly updatedAt?: number;
+}
+
 export type AuditEntityType =
   | "job"
   | "placement"
@@ -327,11 +427,13 @@ export type AuditEntityType =
   | "application"
   | "message"
   | "siteContent"
-  | "review";
+  | "review"
+  | "team";
 
 export interface AuditLogEntry {
   readonly id: string;
   readonly actorUid: string;
+  readonly actorName?: string;
   readonly actorEmail: string;
   readonly action: string;
   readonly entityType: AuditEntityType;
@@ -354,7 +456,6 @@ export interface SiteContentDoc {
   readonly heroHeadlineMid: string;
   readonly heroHeadlineBottom: string;
   readonly heroTagline: string;
-  readonly contactPhone: string;
   readonly contactAddressLine1: string;
   readonly contactAddressLine2: string;
   readonly internationalCountries: string;

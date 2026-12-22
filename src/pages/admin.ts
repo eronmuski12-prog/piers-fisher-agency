@@ -1,8 +1,9 @@
 import "../styles/main.css";
 import { onAuthStateChanged, signOut, type User } from "firebase/auth";
+import type { UploadTask } from "firebase/storage";
 import { startInactivitySignOut } from "../components/admin-auth-modal";
-import { CONTACT_EMAIL } from "../data/contact";
-import { allJobIndustries, extraJobs, jobTypes } from "../data/jobs";
+import { allJobIndustries, extraJobs, generateJobSlug, getJobSlug, jobTypes } from "../data/jobs";
+import { parseJobDescription } from "../lib/job-parser";
 import {
   getInitialsAvatarColor,
   getReviewInitials,
@@ -22,58 +23,79 @@ import {
   addPlacementDoc,
   addSiteImageDoc,
   archiveJobDoc,
-  bulkAddSiteImagesDoc,
+  backfillJobSlugsInFirestore,
   bulkDeleteJobsDoc,
   bulkDeleteSiteImagesDoc,
   bulkImportReviewsDoc,
   bulkSetSiteImagesActiveDoc,
   bulkUpdateJobsDoc,
+  changeOwnPassword,
+  createTeamMemberFn,
   deleteAllSampleReviewsDoc,
   deleteApplicationDoc,
   deleteJobDoc,
   deleteMessageDoc,
   deletePlacementDoc,
+  deleteResumeUploadDoc,
   deleteReviewAdminDoc,
   deleteSiteImageDoc,
   getAdminResumeDownloadUrl,
+  getJobPrivateDoc,
   logAuditEvent,
+  removeTeamMemberFn,
   reorderSiteImagesDoc,
+  replaceSiteImageWithUploadDoc,
   saveJobDoc,
+  saveJobPrivateDoc,
   saveSiteContentDoc,
   seedExtraJobsToFirestore,
+  sendTeamPasswordReset,
   setJobStatusDoc,
+  setTeamMemberActiveFn,
+  setTeamMemberRoleFn,
   SITE_IMAGE_CATEGORIES,
   SITE_IMAGE_PLACEMENTS,
+  subscribeAdmins,
   subscribeAllJobs,
   subscribeAllReviewsAdmin,
   subscribeApplications,
   subscribeAuditLogs,
   subscribeMessages,
   subscribePlacements,
+  subscribeResumeUploads,
   subscribeReviewContactsAdmin,
   subscribeSiteContent,
   subscribeSiteImages,
   updateApplicationFields,
   updateMessageFields,
+  updateResumeUploadFields,
   updateReviewAdminDoc,
   updateSiteImageDoc,
+  uploadCompanyLogoFile,
+  uploadJobImageFile,
   uploadSiteImageFile,
   verifyAdminAccess,
 } from "../lib/firestore-service";
 import type {
+  AdminMember,
+  AdminRole,
   ApplicationStatus,
   AuditEntityType,
   AuditLogEntry,
   FaqItem,
   Job,
+  JobAdditionalSection,
   JobApplicationRecord,
+  JobFieldStatus,
   JobIndustry,
+  JobParseWarning,
   JobRegion,
   JobStatus,
   JobType,
   JobUrgency,
   MessageRecord,
   PlacementRecord,
+  ResumeUploadRecord,
   Review,
   ReviewContact,
   ReviewStatus,
@@ -89,6 +111,11 @@ import {
   downloadCsvFile,
   sanitizeExternalUrl,
 } from "../utils/security";
+import {
+  formatFileSize,
+  prepareImageForUpload,
+  validateImageFileBytes,
+} from "../utils/validation";
 import { toggleTheme } from "../components/theme-toggle";
 
 type AdminTab =
@@ -100,12 +127,14 @@ type AdminTab =
   | "placements"
   | "images"
   | "content"
+  | "team"
   | "activity"
   | "export";
 
-type JobSubTab = "open" | "filled" | "on_hold" | "closed" | "archived";
+type JobSubTab = "open" | "draft" | "filled" | "on_hold" | "closed" | "archived";
 
 const JOB_STATUS_LABELS: Record<JobStatus, string> = {
+  draft: "Draft",
   open: "Open",
   filled: "Filled (taken)",
   on_hold: "On hold",
@@ -150,23 +179,49 @@ interface UndoToastState {
   onUndo: () => Promise<void>;
 }
 
+interface QueuedImageUpload {
+  id: string;
+  fileName: string;
+  sizeBytes: number;
+  blob: Blob;
+  previewUrl: string;
+  altText: string;
+  category: SiteImageCategory;
+  placement: string;
+  active: boolean;
+  progress: number;
+  status: "ready" | "uploading" | "done" | "error" | "cancelled";
+  error: string;
+  task: UploadTask | null;
+}
+
+const NOTIF_PREF_KEY = "pf_admin_notifications_enabled";
+
 type AdminDialogState =
   | { kind: "markFilled"; job: Job }
   | { kind: "deleteJob"; job: Job }
   | { kind: "bulkDeleteJobs"; jobs: Job[] }
   | { kind: "editImage"; image: SiteImage }
+  | { kind: "replaceImage"; image: SiteImage }
   | { kind: "deleteImage"; image: SiteImage }
   | { kind: "bulkDeleteImages"; images: SiteImage[] }
   | { kind: "jobImagePicker" }
   | { kind: "editReview"; review: Review }
   | { kind: "deleteReview"; review: Review }
-  | { kind: "deleteSampleReviews"; sampleIds: string[] };
+  | { kind: "deleteSampleReviews"; sampleIds: string[] }
+  | { kind: "addTeamMember" }
+  | { kind: "tempPasswordOnce"; name: string; email: string; role: AdminRole; tempPassword: string }
+  | { kind: "removeTeamMember"; member: AdminMember }
+  | { kind: "myAccount" };
 
 interface AdminState {
   tab: AdminTab;
   user: User | null;
+  currentMember: AdminMember | null;
+  admins: AdminMember[];
   jobs: Job[];
   applications: JobApplicationRecord[];
+  resumeUploads: ResumeUploadRecord[];
   messages: MessageRecord[];
   reviews: Review[];
   reviewContacts: Record<string, ReviewContact>;
@@ -191,25 +246,55 @@ interface AdminState {
   selectedJobIds: string[];
   editingJobId: string | null;
   jobDraft: Job | null;
+  jobEditorMode: "paste" | "form";
+  jobPasteRaw: string;
+  jobInternalNotes: string;
+  jobParseWarnings: JobParseWarning[];
+  jobFieldStatus: Record<string, JobFieldStatus>;
+  jobDetectedCount: number | null;
+  jobTotalTracked: number;
+  jobImageProgress: number | null;
+  jobImageError: string;
+  companyLogoProgress: number | null;
+  companyLogoError: string;
   imageFilterCategory: string;
   imageSearch: string;
-  imageAddMode: "link" | "upload" | "bulk";
-  imagePreviewUrl: string;
-  imagePreviewStatus: "idle" | "checking" | "ok" | "error";
-  imageUploadProgress: number | null;
+  imageQueue: QueuedImageUpload[];
   selectedImageIds: string[];
+  replaceImageProgress: number | null;
+  replaceImageError: string;
   auditSearch: string;
   auditEntityFilter: string;
+  notificationsEnabled: boolean;
   dialog: AdminDialogState | null;
   undoToast: UndoToastState | null;
   banner: { kind: "success" | "error"; text: string } | null;
 }
 
+function readNotificationPref(): boolean {
+  try {
+    return localStorage.getItem(NOTIF_PREF_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function saveNotificationPref(enabled: boolean): void {
+  try {
+    localStorage.setItem(NOTIF_PREF_KEY, enabled ? "1" : "0");
+  } catch {
+    // ignore storage errors
+  }
+}
+
 const state: AdminState = {
   tab: "overview",
   user: null,
+  currentMember: null,
+  admins: [],
   jobs: [],
   applications: [],
+  resumeUploads: [],
   messages: [],
   reviews: [],
   reviewContacts: {},
@@ -234,15 +319,26 @@ const state: AdminState = {
   selectedJobIds: [],
   editingJobId: null,
   jobDraft: null,
+  jobEditorMode: "paste",
+  jobPasteRaw: "",
+  jobInternalNotes: "",
+  jobParseWarnings: [],
+  jobFieldStatus: {},
+  jobDetectedCount: null,
+  jobTotalTracked: 11,
+  jobImageProgress: null,
+  jobImageError: "",
+  companyLogoProgress: null,
+  companyLogoError: "",
   imageFilterCategory: "",
   imageSearch: "",
-  imageAddMode: "link",
-  imagePreviewUrl: "",
-  imagePreviewStatus: "idle",
-  imageUploadProgress: null,
+  imageQueue: [],
   selectedImageIds: [],
+  replaceImageProgress: null,
+  replaceImageError: "",
   auditSearch: "",
   auditEntityFilter: "",
+  notificationsEnabled: readNotificationPref(),
   dialog: null,
   undoToast: null,
   banner: null,
@@ -253,6 +349,97 @@ let stopInactivity: (() => void) | null = null;
 let bannerTimer = 0;
 let undoTimer = 0;
 let draggedImageId: string | null = null;
+let jobImageTask: UploadTask | null = null;
+let companyLogoTask: UploadTask | null = null;
+let replaceImageTask: UploadTask | null = null;
+let seenAppIds = new Set<string>();
+let seenMsgIds = new Set<string>();
+let seenResumeUploadIds = new Set<string>();
+let appsBooted = false;
+let msgsBooted = false;
+let resumeUploadsBooted = false;
+
+function isOwner(): boolean {
+  return state.currentMember?.role === "owner";
+}
+
+function generateTempPassword(length = 16): string {
+  const upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+  const lower = "abcdefghijkmnopqrstuvwxyz";
+  const digits = "23456789";
+  const symbols = "!@#$%&*-_=+";
+  const all = `${upper}${lower}${digits}${symbols}`;
+  const buf = new Uint32Array(length);
+  crypto.getRandomValues(buf);
+  const chars = [
+    upper[buf[0] % upper.length],
+    lower[buf[1] % lower.length],
+    digits[buf[2] % digits.length],
+    symbols[buf[3] % symbols.length],
+  ];
+  for (let i = 4; i < length; i += 1) {
+    chars.push(all[buf[i] % all.length]);
+  }
+  // Fisher-Yates shuffle
+  for (let i = chars.length - 1; i > 0; i -= 1) {
+    const j = buf[i] % (i + 1);
+    const tmp = chars[i];
+    chars[i] = chars[j];
+    chars[j] = tmp;
+  }
+  return chars.join("");
+}
+
+function isExternalLinkUrl(url: string | undefined, storagePath: string | undefined): boolean {
+  if (!url) return false;
+  if (storagePath) return false;
+  return !url.startsWith("https://firebasestorage.googleapis.com/");
+}
+
+function notifyBrowser(title: string, body: string): void {
+  if (!state.notificationsEnabled) return;
+  if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
+  try {
+    new Notification(title, { body });
+  } catch {
+    // ignore unsupported environments
+  }
+}
+
+function copyTextFallback(value: string): Promise<boolean> {
+  if (navigator.clipboard?.writeText) {
+    return navigator.clipboard.writeText(value).then(
+      () => true,
+      () => legacyCopy(value),
+    );
+  }
+  return Promise.resolve(legacyCopy(value));
+}
+
+function legacyCopy(value: string): boolean {
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = value;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    ta.remove();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+function getMatchedResumeUploads(app: JobApplicationRecord): ResumeUploadRecord[] {
+  const refUpper = (app.referenceNumber || "").trim().toUpperCase();
+  return state.resumeUploads.filter(
+    (u) =>
+      u.matchedApplicationId === app.id ||
+      (refUpper && u.referenceNumber.trim().toUpperCase() === refUpper),
+  );
+}
 
 function showBanner(kind: "success" | "error", text: string): void {
   state.banner = { kind, text };
@@ -334,7 +521,7 @@ function renderBannerOnly(): void {
 
 function getJobStatusValue(job: Job): JobStatus {
   const s = job.status;
-  if (s === "filled" || s === "on_hold" || s === "closed") return s;
+  if (s === "draft" || s === "filled" || s === "on_hold" || s === "closed") return s;
   return "open";
 }
 
@@ -361,6 +548,7 @@ function audit(
 ): void {
   void logAuditEvent({
     actor: state.user,
+    actorName: state.currentMember?.name || state.user?.displayName || state.user?.email || "",
     action,
     entityType,
     entityId,
@@ -369,50 +557,31 @@ function audit(
   });
 }
 
-function checkImageLoads(url: string): Promise<boolean> {
-  return new Promise((resolve) => {
-    const safe = sanitizeExternalUrl(url);
-    if (!safe) {
-      resolve(false);
-      return;
-    }
-    const probe = new Image();
-    const timer = window.setTimeout(() => {
-      probe.src = "";
-      resolve(false);
-    }, 9000);
-    probe.onload = () => {
-      window.clearTimeout(timer);
-      resolve(probe.naturalWidth > 0);
-    };
-    probe.onerror = () => {
-      window.clearTimeout(timer);
-      resolve(false);
-    };
-    probe.src = safe;
-  });
-}
-
 function createBlankJob(): Job {
   return {
     id: "",
+    slug: "",
     title: "",
     company: "",
     companyName: "",
     companyOverview: "",
     companyLogoUrl: "",
+    companyLogoStoragePath: "",
     industry: "Financial Services",
-    location: "Remote (US)",
+    location: "",
+    locationNote: "",
     region: "US",
     type: "Executive Search",
     employmentType: "Full-time",
+    employmentNote: "",
     workMode: "Remote",
-    salaryMin: 120000,
-    salaryMax: 160000,
+    salaryMin: 0,
+    salaryMax: 0,
     salaryCurrency: "USD",
     salaryUnit: "year",
-    salaryNote: "base + eligible incentive compensation",
-    salaryLabel: "$120,000 – $160,000",
+    salaryNote: "",
+    salaryLabel: "",
+    salaryDisplay: "",
     postedDate: new Date().toISOString().slice(0, 10),
     applicationDeadline: "",
     urgency: "Standard",
@@ -420,6 +589,7 @@ function createBlankJob(): Job {
     featured: false,
     imageKey: "boardroom",
     jobImageUrl: "",
+    jobImageStoragePath: "",
     summary: "",
     roleOverview: "",
     responsibilities: [],
@@ -428,8 +598,31 @@ function createBlankJob(): Job {
     requiredExperience: [],
     preferredQualifications: [],
     competenciesExpected: [],
+    additionalSections: [],
     sample: false,
   };
+}
+
+function serializeAdditionalSections(sections: readonly JobAdditionalSection[] | undefined): string {
+  if (!sections || sections.length === 0) return "";
+  return sections
+    .filter((s) => s.heading.trim() && s.content.trim())
+    .map((s) => `## ${s.heading.trim()}\n${s.content.trim()}`)
+    .join("\n\n");
+}
+
+function parseAdditionalSectionsText(raw: string): JobAdditionalSection[] {
+  const trimmed = raw.trim();
+  if (!trimmed) return [];
+  const blocks = trimmed.split(/\n(?=##\s+)/);
+  const out: JobAdditionalSection[] = [];
+  for (const block of blocks) {
+    const match = block.match(/^##\s+([^\n]+)\n([\s\S]+)$/);
+    if (match) {
+      out.push({ heading: match[1].trim(), content: match[2].trim() });
+    }
+  }
+  return out;
 }
 
 function splitLines(raw: string): string[] {
@@ -467,12 +660,6 @@ function formatDateTime(ts: number | undefined): string {
   }
 }
 
-function formatFileSize(bytes: number): string {
-  if (!bytes) return "";
-  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
-
 function renderUrgencyBadge(urgency: Job["urgency"]): string {
   const val = urgency ?? "Standard";
   const cls =
@@ -492,9 +679,9 @@ function renderUnconfiguredState(root: HTMLElement): void {
         <h1>Partner Console Setup Required</h1>
         <p>
           Firebase environment variables are not configured in this workspace yet. Add your
-          <code>VITE_FIREBASE_*</code> keys and <code>VITE_FIREBASE_ADMIN_UID</code> to a local
-          <code>.env</code> file, deploy <code>firestore.rules</code> and <code>storage.rules</code>,
-          then sign in via the footer trigger.
+          <code>VITE_FIREBASE_*</code> keys to a local <code>.env</code> file, deploy
+          <code>firestore.rules</code>, <code>storage.rules</code>, and <code>/functions</code>,
+          bootstrap the first owner in <code>/admins</code>, then sign in via the footer trigger.
         </p>
         <p class="meta-line">See the <strong>SETUP</strong> section in <code>README.md</code> for step-by-step instructions.</p>
         <div style="display:flex;gap:0.75rem;flex-wrap:wrap;justify-content:center;margin-top:0.5rem;">
@@ -507,13 +694,68 @@ function renderUnconfiguredState(root: HTMLElement): void {
   qs("#guard-theme-toggle")?.addEventListener("click", () => toggleTheme());
 }
 
+function renderAccessDeniedState(root: HTMLElement, email: string, uid: string): void {
+  root.innerHTML = `
+    <main class="admin-guard-screen">
+      <div class="admin-guard-card">
+        <span class="brand-monogram" aria-hidden="true">PF</span>
+        <h1>Access denied</h1>
+        <p>You are signed in, but this account is not active on the team yet. Share the details below with a team owner to request access. You have been signed out.</p>
+        <div style="width:100%;text-align:left;padding:0.85rem 1rem;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg-alt);font-size:0.88rem;display:grid;gap:0.55rem;">
+          <div>
+            <div style="font-size:0.74rem;text-transform:uppercase;letter-spacing:0.06em;color:var(--text-muted);font-weight:600;">Email</div>
+            <div style="word-break:break-all;font-weight:600;">${escapeHtml(email || "Not provided")}</div>
+          </div>
+          <div>
+            <div style="font-size:0.74rem;text-transform:uppercase;letter-spacing:0.06em;color:var(--text-muted);font-weight:600;">UID</div>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:0.5rem;flex-wrap:wrap;">
+              <code id="guard-denied-uid" style="word-break:break-all;font-size:0.82rem;">${escapeHtml(uid)}</code>
+              <button type="button" class="btn btn-outline btn-sm" id="guard-copy-uid-btn" aria-label="Copy UID">Copy</button>
+            </div>
+          </div>
+        </div>
+        <span id="guard-copy-live" class="sr-only" aria-live="polite"></span>
+        <div style="display:flex;gap:0.75rem;flex-wrap:wrap;justify-content:center;margin-top:0.65rem;">
+          <a href="/" class="btn btn-primary btn-sm">Return to website</a>
+        </div>
+      </div>
+    </main>
+  `;
+  const copyBtn = qs<HTMLButtonElement>("#guard-copy-uid-btn");
+  const live = qs<HTMLElement>("#guard-copy-live");
+  copyBtn?.addEventListener("click", async () => {
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(uid);
+      } else {
+        const ta = document.createElement("textarea");
+        ta.value = uid;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+      }
+      copyBtn.textContent = "Copied";
+      if (live) live.textContent = "UID copied";
+      window.setTimeout(() => {
+        copyBtn.textContent = "Copy";
+      }, 2000);
+    } catch {
+      copyBtn.textContent = "Copy failed";
+    }
+  });
+}
+
 function renderLoadingState(root: HTMLElement): void {
   root.innerHTML = `
     <main class="admin-guard-screen">
       <div class="admin-guard-card">
         <span class="brand-monogram" aria-hidden="true">PF</span>
         <h1>Verifying access&hellip;</h1>
-        <p>Checking authorized partner credentials.</p>
+        <p>Checking authorized team credentials.</p>
       </div>
     </main>
   `;
@@ -542,7 +784,7 @@ function renderOverviewTab(): string {
       <div class="admin-head-actions">
         <button type="button" class="btn btn-primary btn-sm" data-goto-tab="jobs" data-new-job-shortcut>+ New Job</button>
         <button type="button" class="btn btn-outline btn-sm" data-goto-tab="images">Manage Images</button>
-        <button type="button" class="btn btn-outline btn-sm" data-goto-tab="export">Export CSV</button>
+        ${isOwner() ? `<button type="button" class="btn btn-outline btn-sm" data-goto-tab="export">Export CSV</button>` : ""}
       </div>
     </div>
 
@@ -629,56 +871,81 @@ function renderOverviewTab(): string {
 
 function renderJobLivePreview(job: Job): string {
   const company = (job.companyName || job.company || "Company Name").trim();
-  const logoUrl = sanitizeExternalUrl(job.companyLogoUrl);
-  const customImg = sanitizeExternalUrl(job.jobImageUrl);
-  const salaryLabel = computeSalaryLabel(
-    job.salaryMin,
-    job.salaryMax,
-    job.salaryUnit,
-    job.salaryLabel,
-  );
+  const salaryText = (
+    job.salaryDisplay ||
+    job.salaryLabel ||
+    computeSalaryLabel(job.salaryMin, job.salaryMax, job.salaryUnit, job.salaryLabel) ||
+    "Competitive"
+  ).trim();
+  const renderParas = (text: string): string =>
+    text
+      .split(/\n{2,}/)
+      .map((p) => p.trim())
+      .filter(Boolean)
+      .map((p) => `<p>${escapeHtml(p).replace(/\n/g, "<br />")}</p>`)
+      .join("");
+
+  const combinedReqs: string[] = [];
+  const seenReq = new Set<string>();
+  for (const item of [
+    ...(job.requiredExperience ?? []),
+    ...(job.requiredQualifications ?? []),
+    ...(job.requirements ?? []),
+  ]) {
+    const clean = item.trim();
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (!seenReq.has(key)) {
+      seenReq.add(key);
+      combinedReqs.push(clean);
+    }
+  }
+
   return `
     <div class="admin-preview-wrap">
-      <p class="admin-preview-label">Live Card Preview</p>
-      <article class="job-card admin-preview-card">
-        <div class="job-card-media">
-          ${
-            customImg
-              ? `<img src="${escapeHtml(customImg)}" alt="" />`
-              : `<div class="admin-preview-img-placeholder">${escapeHtml(job.imageKey || "boardroom")} cover image</div>`
-          }
-          <div class="job-card-badges">
-            ${renderUrgencyBadge(job.urgency)}
-            ${job.featured ? `<span class="urgency-badge is-featured">Featured</span>` : ""}
-          </div>
-        </div>
-        <div class="job-card-body">
-          <div class="meta-line">
-            ${logoUrl ? `<img src="${escapeHtml(logoUrl)}" alt="" class="job-company-logo" />` : ""}
-            <span>${escapeHtml(job.industry)}</span>
-            <span aria-hidden="true">&middot;</span>
-            <span>${escapeHtml(job.employmentType || job.type)}</span>
-          </div>
-          <h3 class="job-card-title">${escapeHtml(job.title || "Role Title")}</h3>
-          <p class="meta-line">
+      <p class="admin-preview-label">Live Job Page Preview</p>
+      <div class="admin-review-preview">
+        <div class="admin-review-preview-hero">
+          <div style="display:flex;gap:0.45rem;align-items:center;flex-wrap:wrap;font-size:0.8rem;opacity:0.88;">
             <strong>${escapeHtml(company)}</strong>
             <span aria-hidden="true">&middot;</span>
-            <span>${escapeHtml(job.location || "Remote (US)")}</span>
-            <span aria-hidden="true">&middot;</span>
-            <span>${escapeHtml(job.workMode)}</span>
-          </p>
-          <p class="job-card-salary">
-            ${escapeHtml(salaryLabel)}
-            ${job.salaryNote ? `<span class="job-salary-note">${escapeHtml(job.salaryNote)}</span>` : ""}
-          </p>
-          <div class="job-card-actions">
-            <span class="meta-line">Posted ${escapeHtml(formatShortDate(job.postedDate))}</span>
-            <span class="btn btn-primary btn-sm">View &amp; Apply</span>
+            <span>${escapeHtml(job.industry)}</span>
           </div>
+          <h3>${escapeHtml(job.title || "Role Title")}</h3>
+          <div class="job-detail-chips">
+            <span class="job-meta-chip">${escapeHtml(job.location || "Location")}</span>
+            <span class="job-meta-chip">${escapeHtml(job.workMode)}</span>
+            <span class="job-meta-chip">${escapeHtml(job.employmentType || job.type)}</span>
+            <span class="job-meta-chip is-accent">${escapeHtml(salaryText)}</span>
+          </div>
+          ${job.locationNote ? `<p style="margin:0.65rem 0 0;font-size:0.78rem;opacity:0.8;">${escapeHtml(job.locationNote)}</p>` : ""}
         </div>
-      </article>
+        <div class="admin-review-preview-body">
+          ${job.companyOverview ? `<section><h4>About the company</h4>${renderParas(job.companyOverview)}</section>` : ""}
+          ${(job.roleOverview || job.summary) ? `<section><h4>About the role</h4>${renderParas(job.roleOverview || job.summary)}</section>` : ""}
+          ${job.responsibilities.length > 0 ? `<section><h4>Key responsibilities (${job.responsibilities.length})</h4><ul>${job.responsibilities.map((i) => `<li>${escapeHtml(i)}</li>`).join("")}</ul></section>` : ""}
+          ${combinedReqs.length > 0 ? `<section><h4>Required experience and qualifications (${combinedReqs.length})</h4><ul>${combinedReqs.map((i) => `<li>${escapeHtml(i)}</li>`).join("")}</ul></section>` : ""}
+          ${(job.preferredQualifications ?? []).length > 0 ? `<section><h4>Preferred qualifications</h4><ul>${(job.preferredQualifications ?? []).map((i) => `<li>${escapeHtml(i)}</li>`).join("")}</ul></section>` : ""}
+          ${(job.competenciesExpected ?? []).length > 0 ? `<section><h4>Competencies expected</h4><ul>${(job.competenciesExpected ?? []).map((i) => `<li>${escapeHtml(i)}</li>`).join("")}</ul></section>` : ""}
+          ${(job.additionalSections ?? []).map((sec) => `<section><h4>${escapeHtml(sec.heading)}</h4>${renderParas(sec.content)}</section>`).join("")}
+        </div>
+      </div>
     </div>
   `;
+}
+
+function getFieldWrapClass(key: string): string {
+  const st = state.jobFieldStatus[key];
+  if (st === "inferred") return "form-field admin-field-inferred";
+  if (st === "missing") return "form-field admin-field-missing";
+  return "form-field";
+}
+
+function getFieldFlagHtml(key: string): string {
+  const st = state.jobFieldStatus[key];
+  if (st === "inferred") return `<span class="admin-field-flag is-inferred">Inferred</span>`;
+  if (st === "missing") return `<span class="admin-field-flag is-missing">Missing</span>`;
+  return "";
 }
 
 function renderJobsTab(): string {
@@ -687,13 +954,73 @@ function renderJobsTab(): string {
     const isEditing = Boolean(state.editingJobId);
     const currentStatus = getJobStatusValue(j);
     const existingJob = isEditing ? state.jobs.find((item) => item.id === state.editingJobId) : null;
+    const slugDisplay = j.slug || (j.title ? generateJobSlug(j.title, j.companyName || j.company) : "");
+
+    const editorModeTabs = `
+      <div class="admin-subtabs" role="tablist" aria-label="Job creation method" style="margin-bottom:1.15rem;">
+        <button type="button" role="tab" aria-selected="${state.jobEditorMode === "paste" ? "true" : "false"}" class="admin-subtab${state.jobEditorMode === "paste" ? " is-active" : ""}" data-job-editor-mode="paste">
+          <span>${isEditing ? "Paste and update" : "Paste job description"}</span>
+        </button>
+        <button type="button" role="tab" aria-selected="${state.jobEditorMode === "form" ? "true" : "false"}" class="admin-subtab${state.jobEditorMode === "form" ? " is-active" : ""}" data-job-editor-mode="form">
+          <span>${isEditing ? "Review & edit fields" : "Fill in manually"}</span>
+        </button>
+      </div>
+    `;
+
+    if (state.jobEditorMode === "paste") {
+      return `
+        <div class="admin-section-head">
+          <div>
+            <h2>${isEditing ? `Paste & Update: ${escapeHtml(j.title || "Job")}` : "Add a New Job"}</h2>
+            <p class="meta-line">Paste the full job description exactly as you received it. Fields will auto-fill for review before anything goes live.</p>
+          </div>
+          <div class="admin-head-actions">
+            <button type="button" class="btn btn-outline btn-sm" data-cancel-job-edit>&larr; Back to Jobs</button>
+          </div>
+        </div>
+
+        ${editorModeTabs}
+
+        <div class="admin-card admin-paste-panel">
+          <label class="form-label" for="job-paste-textarea">Full job description</label>
+          <textarea
+            id="job-paste-textarea"
+            class="form-textarea admin-paste-textarea"
+            placeholder="Paste the full description exactly as you received it (title — company, location, salary, overview, responsibilities, qualifications)..."
+          >${escapeHtml(state.jobPasteRaw)}</textarea>
+          <div class="admin-head-actions" style="justify-content:space-between;align-items:center;">
+            <span class="meta-line" style="margin:0;">Runs entirely in your browser — nothing is sent to external AI services.</span>
+            <div style="display:flex;gap:0.55rem;flex-wrap:wrap;">
+              <button type="button" class="btn btn-outline btn-sm" data-paste-clear>Clear</button>
+              <button type="button" class="btn btn-primary btn-sm" data-paste-autofill>${isEditing ? "Update fields from text" : "Auto-fill"}</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    const inferredCount = Object.values(state.jobFieldStatus).filter((v) => v === "inferred").length;
+    const missingCount = Object.values(state.jobFieldStatus).filter((v) => v === "missing").length;
+    const candidateWarnings = state.jobParseWarnings.filter((w) => w.code === "candidate_sentence_removed" && w.removedText);
+    const otherWarnings = state.jobParseWarnings.filter((w) => w.code !== "candidate_sentence_removed");
+
     return `
       <div class="admin-section-head">
         <div>
-          <h2>${isEditing ? "Edit Job Posting" : "Create Job Posting"}</h2>
-          <p class="meta-line">Changes sync immediately to the live Jobs board and candidate dropdown once saved.</p>
+          <h2>${isEditing ? "Edit Job Posting" : "Review & Publish Job"}</h2>
+          <p class="meta-line">Verify extracted fields against the live preview on the right before publishing. Internal notes stay private.</p>
         </div>
         <div class="admin-head-actions">
+          ${
+            existingJob && !existingJob.archived && (currentStatus === "open" || currentStatus === "filled")
+              ? `<a href="/jobs/${encodeURIComponent(getJobSlug(existingJob))}" target="_blank" rel="noopener" class="btn btn-outline btn-sm">View public page &nearr;</a>`
+              : ""
+          }
+          ${
+            isEditing && state.jobPasteRaw.trim()
+              ? `<button type="button" class="btn btn-outline btn-sm" data-rerun-autofill>Re-run auto-fill</button>`
+              : ""
+          }
           ${
             existingJob && !existingJob.archived
               ? `
@@ -707,22 +1034,67 @@ function renderJobsTab(): string {
         </div>
       </div>
 
+      ${editorModeTabs}
+
+      ${
+        state.jobDetectedCount !== null
+          ? `<div class="admin-parse-summary-bar">
+              <div class="admin-parse-badges">
+                <span class="admin-parse-pill is-good">${state.jobDetectedCount} of ${state.jobTotalTracked} fields detected</span>
+                ${inferredCount > 0 ? `<span class="admin-parse-pill is-warn">${inferredCount} inferred</span>` : ""}
+                ${missingCount > 0 ? `<span class="admin-parse-pill is-miss">${missingCount} missing</span>` : ""}
+              </div>
+              ${slugDisplay ? `<span class="admin-slug-preview">/jobs/${escapeHtml(slugDisplay)}</span>` : ""}
+            </div>`
+          : slugDisplay
+            ? `<div class="admin-parse-summary-bar">
+                <span class="meta-line" style="margin:0;">Public URL (locked after publish)</span>
+                <span class="admin-slug-preview">/jobs/${escapeHtml(slugDisplay)}</span>
+              </div>`
+            : ""
+      }
+
+      ${candidateWarnings
+        .map(
+          (w, idx) => `
+          <div class="admin-warning-card" role="alert">
+            <strong>${escapeHtml(w.message)}</strong>
+            <blockquote class="admin-warning-quote">${escapeHtml(w.removedText || "")}</blockquote>
+            <div class="admin-warning-actions">
+              <button type="button" class="btn btn-outline btn-xs" data-restore-removed="${idx}">Restore to Role Overview</button>
+              <button type="button" class="btn btn-outline btn-xs" data-dismiss-warning="${idx}">Discard warning</button>
+            </div>
+          </div>`,
+        )
+        .join("")}
+
+      ${
+        otherWarnings.length > 0
+          ? `<div class="admin-warning-card" role="status">
+              <strong>Please review before publishing:</strong>
+              <ul style="margin:0;padding-left:1.2rem;font-size:0.86rem;">
+                ${otherWarnings.map((w) => `<li>${escapeHtml(w.message)}</li>`).join("")}
+              </ul>
+            </div>`
+          : ""
+      }
+
       <div class="admin-job-editor-grid">
         <form id="admin-job-form" class="admin-card admin-form">
           <div class="form-grid form-grid-2">
-            <div class="form-field">
-              <label class="form-label" for="job-f-title">Job Title *</label>
+            <div class="${getFieldWrapClass("title")}">
+              <label class="form-label" for="job-f-title">Job Title *${getFieldFlagHtml("title")}</label>
               <input id="job-f-title" name="title" class="form-input" required value="${escapeHtml(j.title)}" />
             </div>
-            <div class="form-field">
-              <label class="form-label" for="job-f-company">Company Name *</label>
+            <div class="${getFieldWrapClass("companyName")}">
+              <label class="form-label" for="job-f-company">Company Name *${getFieldFlagHtml("companyName")}</label>
               <input id="job-f-company" name="companyName" class="form-input" required value="${escapeHtml(j.companyName ?? j.company)}" />
             </div>
           </div>
 
           <div class="form-grid form-grid-3">
-            <div class="form-field">
-              <label class="form-label" for="job-f-industry">Industry</label>
+            <div class="${getFieldWrapClass("industry")}">
+              <label class="form-label" for="job-f-industry">Industry${getFieldFlagHtml("industry")}</label>
               <select id="job-f-industry" name="industry" class="form-select">
                 ${allJobIndustries
                   .map(
@@ -743,15 +1115,26 @@ function renderJobsTab(): string {
                   .join("")}
               </select>
             </div>
-            <div class="form-field">
-              <label class="form-label" for="job-f-emptype">Employment Type</label>
+            <div class="${getFieldWrapClass("employmentType")}">
+              <label class="form-label" for="job-f-emptype">Employment Type *${getFieldFlagHtml("employmentType")}</label>
               <input id="job-f-emptype" name="employmentType" class="form-input" placeholder="Full-time" value="${escapeHtml(j.employmentType ?? "")}" />
             </div>
           </div>
 
-          <div class="form-grid form-grid-3">
+          <div class="form-grid form-grid-2">
             <div class="form-field">
-              <label class="form-label" for="job-f-location">Location *</label>
+              <label class="form-label" for="job-f-empnote">Employment Note (optional)</label>
+              <input id="job-f-empnote" name="employmentNote" class="form-input" placeholder="co-founder level" value="${escapeHtml(j.employmentNote ?? "")}" />
+            </div>
+            <div class="form-field">
+              <label class="form-label" for="job-f-locnote">Location Note (optional)</label>
+              <input id="job-f-locnote" name="locationNote" class="form-input" placeholder="suitable to explore from Lehi, Utah" value="${escapeHtml(j.locationNote ?? "")}" />
+            </div>
+          </div>
+
+          <div class="form-grid form-grid-3">
+            <div class="${getFieldWrapClass("location")}">
+              <label class="form-label" for="job-f-location">Location *${getFieldFlagHtml("location")}</label>
               <input id="job-f-location" name="location" class="form-input" required value="${escapeHtml(j.location)}" />
             </div>
             <div class="form-field">
@@ -761,8 +1144,8 @@ function renderJobsTab(): string {
                 <option value="International"${j.region === "International" ? " selected" : ""}>International</option>
               </select>
             </div>
-            <div class="form-field">
-              <label class="form-label" for="job-f-workmode">Work Mode</label>
+            <div class="${getFieldWrapClass("workMode")}">
+              <label class="form-label" for="job-f-workmode">Work Mode${getFieldFlagHtml("workMode")}</label>
               <select id="job-f-workmode" name="workMode" class="form-select">
                 <option value="Remote"${j.workMode === "Remote" ? " selected" : ""}>Remote</option>
                 <option value="Hybrid"${j.workMode === "Hybrid" ? " selected" : ""}>Hybrid</option>
@@ -772,17 +1155,25 @@ function renderJobsTab(): string {
             </div>
           </div>
 
-          <div class="form-grid form-grid-3">
-            <div class="form-field">
-              <label class="form-label" for="job-f-smin">Salary Min (USD)</label>
+          <div class="form-grid form-grid-4">
+            <div class="${getFieldWrapClass("salary")}">
+              <label class="form-label" for="job-f-smin">Salary Min${getFieldFlagHtml("salary")}</label>
               <input id="job-f-smin" name="salaryMin" type="number" min="0" class="form-input" value="${String(j.salaryMin)}" />
             </div>
             <div class="form-field">
-              <label class="form-label" for="job-f-smax">Salary Max (USD)</label>
+              <label class="form-label" for="job-f-smax">Salary Max</label>
               <input id="job-f-smax" name="salaryMax" type="number" min="0" class="form-input" value="${String(j.salaryMax)}" />
             </div>
             <div class="form-field">
-              <label class="form-label" for="job-f-sunit">Salary Unit</label>
+              <label class="form-label" for="job-f-scurr">Currency</label>
+              <select id="job-f-scurr" name="salaryCurrency" class="form-select">
+                ${["USD", "EUR", "GBP", "CAD", "AUD", "CHF"]
+                  .map((c) => `<option value="${c}"${(j.salaryCurrency || "USD") === c ? " selected" : ""}>${c}</option>`)
+                  .join("")}
+              </select>
+            </div>
+            <div class="form-field">
+              <label class="form-label" for="job-f-sunit">Unit</label>
               <select id="job-f-sunit" name="salaryUnit" class="form-select">
                 <option value="year"${j.salaryUnit === "year" ? " selected" : ""}>Per year</option>
                 <option value="hour"${j.salaryUnit === "hour" ? " selected" : ""}>Per hour</option>
@@ -793,7 +1184,7 @@ function renderJobsTab(): string {
           <div class="form-grid form-grid-2">
             <div class="form-field">
               <label class="form-label" for="job-f-slabel">Display Salary Label (optional override)</label>
-              <input id="job-f-slabel" name="salaryLabel" class="form-input" placeholder="$295,000 – $445,000" value="${escapeHtml(j.salaryLabel)}" />
+              <input id="job-f-slabel" name="salaryLabel" class="form-input" placeholder="$235,200 – $279,000" value="${escapeHtml(j.salaryDisplay || j.salaryLabel)}" />
             </div>
             <div class="form-field">
               <label class="form-label" for="job-f-snote">Salary Note</label>
@@ -822,6 +1213,7 @@ function renderJobsTab(): string {
             <div class="form-field">
               <label class="form-label" for="job-f-status">Status</label>
               <select id="job-f-status" name="status" class="form-select">
+                <option value="draft"${currentStatus === "draft" ? " selected" : ""}>Draft (hidden)</option>
                 <option value="open"${currentStatus === "open" ? " selected" : ""}>Open</option>
                 <option value="filled"${currentStatus === "filled" ? " selected" : ""}>Filled (taken)</option>
                 <option value="on_hold"${currentStatus === "on_hold" ? " selected" : ""}>On hold</option>
@@ -851,15 +1243,57 @@ function renderJobsTab(): string {
               </select>
             </div>
             <div class="form-field">
-              <label class="form-label" for="job-f-imgurl">Job Cover Image URL (optional)</label>
-              <div style="display:flex;gap:0.45rem;align-items:center;">
-                <input id="job-f-imgurl" name="jobImageUrl" type="url" class="form-input" placeholder="https://..." value="${escapeHtml(j.jobImageUrl ?? "")}" />
-                <button type="button" class="btn btn-outline btn-xs" style="white-space:nowrap;" data-open-job-image-picker>Library</button>
+              <label class="form-label" for="job-f-imgfile">Job image (JPG, PNG, WebP, max 5 MB)</label>
+              <div data-job-img-dropzone style="display:flex;flex-direction:column;gap:0.45rem;padding:0.65rem;border:1px dashed var(--border-strong, var(--border));border-radius:var(--radius-sm);">
+                ${
+                  j.jobImageUrl
+                    ? `<div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;">
+                        <img src="${escapeHtml(sanitizeExternalUrl(j.jobImageUrl))}" alt="" style="width:56px;height:40px;object-fit:cover;border-radius:6px;border:1px solid var(--border);" />
+                        ${isExternalLinkUrl(j.jobImageUrl, j.jobImageStoragePath) ? `<span class="admin-tag is-warn">External link</span>` : `<span class="admin-tag">Uploaded</span>`}
+                        <button type="button" class="btn btn-outline btn-xs" data-remove-job-image>Remove</button>
+                      </div>`
+                    : `<span class="meta-line" style="margin:0;">Upload from device or choose from library.</span>`
+                }
+                <div style="display:flex;gap:0.45rem;align-items:center;flex-wrap:wrap;">
+                  <input id="job-f-imgfile" type="file" accept="image/jpeg,image/png,image/webp" class="form-input" style="padding:0.3rem;font-size:0.78rem;flex:1;min-width:140px;" />
+                  <button type="button" class="btn btn-outline btn-xs" style="white-space:nowrap;" data-open-job-image-picker>Pick from library</button>
+                </div>
+                ${
+                  state.jobImageProgress !== null
+                    ? `<div class="admin-upload-bar-wrap">
+                        <div class="admin-upload-bar" style="width:${state.jobImageProgress}%;"></div>
+                        <span>Uploading&hellip; ${state.jobImageProgress}%</span>
+                        <button type="button" class="btn btn-outline btn-xs" data-cancel-job-img-upload>Cancel</button>
+                      </div>`
+                    : ""
+                }
+                ${state.jobImageError ? `<span class="meta-line" style="color:var(--danger);font-weight:600;">${escapeHtml(state.jobImageError)}</span>` : ""}
               </div>
             </div>
             <div class="form-field">
-              <label class="form-label" for="job-f-logourl">Company Logo URL (optional)</label>
-              <input id="job-f-logourl" name="companyLogoUrl" type="url" class="form-input" placeholder="https://..." value="${escapeHtml(j.companyLogoUrl ?? "")}" />
+              <label class="form-label" for="job-f-logofile">Company logo (JPG, PNG, WebP, max 5 MB)</label>
+              <div data-company-logo-dropzone style="display:flex;flex-direction:column;gap:0.45rem;padding:0.65rem;border:1px dashed var(--border-strong, var(--border));border-radius:var(--radius-sm);">
+                ${
+                  j.companyLogoUrl
+                    ? `<div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;">
+                        <img src="${escapeHtml(sanitizeExternalUrl(j.companyLogoUrl))}" alt="" style="width:40px;height:40px;object-fit:contain;border-radius:6px;border:1px solid var(--border);background:var(--surface);" />
+                        ${isExternalLinkUrl(j.companyLogoUrl, j.companyLogoStoragePath) ? `<span class="admin-tag is-warn">External link</span>` : `<span class="admin-tag">Uploaded</span>`}
+                        <button type="button" class="btn btn-outline btn-xs" data-remove-company-logo>Remove</button>
+                      </div>`
+                    : `<span class="meta-line" style="margin:0;">Optional device upload.</span>`
+                }
+                <input id="job-f-logofile" type="file" accept="image/jpeg,image/png,image/webp" class="form-input" style="padding:0.3rem;font-size:0.78rem;" />
+                ${
+                  state.companyLogoProgress !== null
+                    ? `<div class="admin-upload-bar-wrap">
+                        <div class="admin-upload-bar" style="width:${state.companyLogoProgress}%;"></div>
+                        <span>Uploading&hellip; ${state.companyLogoProgress}%</span>
+                        <button type="button" class="btn btn-outline btn-xs" data-cancel-logo-upload>Cancel</button>
+                      </div>`
+                    : ""
+                }
+                ${state.companyLogoError ? `<span class="meta-line" style="color:var(--danger);font-weight:600;">${escapeHtml(state.companyLogoError)}</span>` : ""}
+              </div>
             </div>
           </div>
 
@@ -868,38 +1302,47 @@ function renderJobsTab(): string {
             <span>Mark as Featured Role</span>
           </label>
 
-          <div class="form-field">
-            <label class="form-label" for="job-f-compoverview">Company Overview</label>
-            <textarea id="job-f-compoverview" name="companyOverview" rows="3" class="form-textarea">${escapeHtml(j.companyOverview ?? "")}</textarea>
+          <div class="${getFieldWrapClass("companyOverview")}">
+            <label class="form-label" for="job-f-compoverview">Company Overview${getFieldFlagHtml("companyOverview")}</label>
+            <textarea id="job-f-compoverview" name="companyOverview" rows="4" class="form-textarea">${escapeHtml(j.companyOverview ?? "")}</textarea>
           </div>
-          <div class="form-field">
-            <label class="form-label" for="job-f-roleoverview">Role Overview / Summary *</label>
-            <textarea id="job-f-roleoverview" name="roleOverview" rows="4" class="form-textarea" required>${escapeHtml(j.roleOverview ?? j.summary)}</textarea>
+          <div class="${getFieldWrapClass("roleOverview")}">
+            <label class="form-label" for="job-f-roleoverview">Role Overview / Summary *${getFieldFlagHtml("roleOverview")}</label>
+            <textarea id="job-f-roleoverview" name="roleOverview" rows="4" class="form-textarea">${escapeHtml(j.roleOverview ?? j.summary)}</textarea>
           </div>
-          <div class="form-field">
-            <label class="form-label" for="job-f-resp">Responsibilities (one per line)</label>
-            <textarea id="job-f-resp" name="responsibilities" rows="5" class="form-textarea">${escapeHtml((j.responsibilities ?? []).join("\n"))}</textarea>
+          <div class="${getFieldWrapClass("responsibilities")}">
+            <label class="form-label" for="job-f-resp">Responsibilities (one per line) *${getFieldFlagHtml("responsibilities")}</label>
+            <textarea id="job-f-resp" name="responsibilities" rows="6" class="form-textarea">${escapeHtml((j.responsibilities ?? []).join("\n"))}</textarea>
           </div>
-          <div class="form-field">
-            <label class="form-label" for="job-f-reqexp">Required Experience (one per line)</label>
-            <textarea id="job-f-reqexp" name="requiredExperience" rows="4" class="form-textarea">${escapeHtml((j.requiredExperience ?? []).join("\n"))}</textarea>
+          <div class="${getFieldWrapClass("requirements")}">
+            <label class="form-label" for="job-f-reqexp">Required Experience (one per line) *${getFieldFlagHtml("requirements")}</label>
+            <textarea id="job-f-reqexp" name="requiredExperience" rows="5" class="form-textarea">${escapeHtml((j.requiredExperience ?? []).join("\n"))}</textarea>
           </div>
           <div class="form-field">
             <label class="form-label" for="job-f-reqqual">Required Qualifications (one per line)</label>
             <textarea id="job-f-reqqual" name="requiredQualifications" rows="4" class="form-textarea">${escapeHtml((j.requiredQualifications ?? j.requirements ?? []).join("\n"))}</textarea>
           </div>
-          <div class="form-field">
-            <label class="form-label" for="job-f-prefqual">Preferred Qualifications (one per line)</label>
+          <div class="${getFieldWrapClass("preferredQualifications")}">
+            <label class="form-label" for="job-f-prefqual">Preferred Qualifications (one per line)${getFieldFlagHtml("preferredQualifications")}</label>
             <textarea id="job-f-prefqual" name="preferredQualifications" rows="3" class="form-textarea">${escapeHtml((j.preferredQualifications ?? []).join("\n"))}</textarea>
           </div>
           <div class="form-field">
             <label class="form-label" for="job-f-comp">Competencies Expected (one per line)</label>
             <textarea id="job-f-comp" name="competenciesExpected" rows="3" class="form-textarea">${escapeHtml((j.competenciesExpected ?? []).join("\n"))}</textarea>
           </div>
+          <div class="form-field">
+            <label class="form-label" for="job-f-extra">Additional Sections (format: <code>## Heading</code> followed by text)</label>
+            <textarea id="job-f-extra" name="additionalSectionsText" rows="4" class="form-textarea" placeholder="## Benefits&#10;• Health, dental, and vision coverage">${escapeHtml(serializeAdditionalSections(j.additionalSections))}</textarea>
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="job-f-internal">Internal Notes (Admin only — never shown publicly)</label>
+            <textarea id="job-f-internal" name="internalNotes" rows="3" class="form-textarea" placeholder="Private recruiter notes or flagged sentences...">${escapeHtml(state.jobInternalNotes)}</textarea>
+          </div>
 
-          <div class="admin-head-actions" style="justify-content:flex-end;margin-top:0.5rem;">
+          <div class="admin-head-actions" style="justify-content:flex-end;margin-top:0.5rem;flex-wrap:wrap;">
             <button type="button" class="btn btn-outline btn-sm" data-cancel-job-edit>Cancel</button>
-            <button type="submit" class="btn btn-primary btn-sm" id="admin-job-save-btn">${isEditing ? "Save Changes" : "Publish Job"}</button>
+            <button type="button" class="btn btn-outline btn-sm" data-save-job-draft>Save as draft</button>
+            <button type="submit" class="btn btn-primary btn-sm" id="admin-job-save-btn">${isEditing ? "Save & Publish" : "Publish"}</button>
           </div>
         </form>
 
@@ -910,6 +1353,7 @@ function renderJobsTab(): string {
 
   const counts = {
     open: state.jobs.filter((j) => !j.archived && getJobStatusValue(j) === "open").length,
+    draft: state.jobs.filter((j) => !j.archived && getJobStatusValue(j) === "draft").length,
     filled: state.jobs.filter((j) => !j.archived && getJobStatusValue(j) === "filled").length,
     on_hold: state.jobs.filter((j) => !j.archived && getJobStatusValue(j) === "on_hold").length,
     closed: state.jobs.filter((j) => !j.archived && getJobStatusValue(j) === "closed").length,
@@ -931,9 +1375,11 @@ function renderJobsTab(): string {
 
   const selectedSet = new Set(state.selectedJobIds.filter((id) => filtered.some((j) => j.id === id)));
   const allChecked = filtered.length > 0 && selectedSet.size === filtered.length;
+  const missingSlugCount = state.jobs.filter((j) => !j.slug || !j.slug.trim()).length;
 
   const jobSubTabs: Array<{ key: JobSubTab; label: string; count: number }> = [
     { key: "open", label: "Open", count: counts.open },
+    { key: "draft", label: "Drafts", count: counts.draft },
     { key: "filled", label: "Filled", count: counts.filled },
     { key: "on_hold", label: "On hold", count: counts.on_hold },
     { key: "closed", label: "Closed", count: counts.closed },
@@ -944,16 +1390,21 @@ function renderJobsTab(): string {
     <div class="admin-section-head">
       <div>
         <h2>Jobs Manager</h2>
-        <p class="meta-line">Manage open mandates, mark positions filled, archive listings, or run bulk actions. Applications remain preserved even if a job is deleted.</p>
+        <p class="meta-line">Paste a full job description to auto-fill, review drafts privately, mark positions filled, or archive listings.</p>
       </div>
       <div class="admin-head-actions">
         <input id="admin-job-search" type="search" class="form-input admin-search-input" placeholder="Search jobs..." value="${escapeHtml(state.jobSearch)}" />
+        ${
+          missingSlugCount > 0
+            ? `<button type="button" class="btn btn-outline btn-sm" data-backfill-slugs>Backfill slugs (${missingSlugCount})</button>`
+            : ""
+        }
         ${
           extraJobs.some((ej) => !state.jobs.some((j) => j.id === ej.id))
             ? `<button type="button" class="btn btn-outline btn-sm" data-seed-extra-jobs>Seed Europe roles</button>`
             : ""
         }
-        <button type="button" class="btn btn-primary btn-sm" data-create-job>+ New Job</button>
+        <button type="button" class="btn btn-primary btn-sm" data-create-job>+ Add job</button>
       </div>
     </div>
 
@@ -980,7 +1431,7 @@ function renderJobsTab(): string {
                      <button type="button" class="btn btn-outline btn-xs" data-bulk-job-action="archive">Archive</button>`
                   : `<button type="button" class="btn btn-outline btn-xs" data-bulk-job-action="restore">Restore</button>`
               }
-              <button type="button" class="btn btn-danger btn-xs" data-bulk-job-action="delete">Delete permanently</button>
+              ${isOwner() ? `<button type="button" class="btn btn-danger btn-xs" data-bulk-job-action="delete">Delete permanently</button>` : ""}
               <button type="button" class="link-btn" data-bulk-job-clear>Clear</button>
             </div>
           </div>`
@@ -1009,6 +1460,7 @@ function renderJobsTab(): string {
                     const st = getJobStatusValue(job);
                     const checked = selectedSet.has(job.id);
                     const appCount = state.applications.filter((a) => a.jobId === job.id).length;
+                    const canViewPublic = !job.archived && (st === "open" || st === "filled");
                     return `
                   <tr>
                     <td><input type="checkbox" data-job-select="${escapeHtml(job.id)}" aria-label="Select ${escapeHtml(job.title)}"${checked ? " checked" : ""} /></td>
@@ -1022,10 +1474,11 @@ function renderJobsTab(): string {
                     </td>
                     <td>${escapeHtml(job.companyName ?? job.company)}</td>
                     <td>${escapeHtml(job.location)}</td>
-                    <td>${escapeHtml(job.salaryLabel)}</td>
+                    <td>${escapeHtml(job.salaryDisplay || job.salaryLabel)}</td>
                     <td>${renderJobStatusPill(job)}</td>
                     <td>
                       <div class="admin-row-actions">
+                        ${canViewPublic ? `<a href="/jobs/${encodeURIComponent(getJobSlug(job))}" target="_blank" rel="noopener" class="btn btn-outline btn-xs">View</a>` : ""}
                         <button type="button" class="btn btn-outline btn-xs" data-edit-job="${escapeHtml(job.id)}">Edit</button>
                         <button type="button" class="btn btn-outline btn-xs" data-dup-job="${escapeHtml(job.id)}">Duplicate</button>
                         ${
@@ -1038,7 +1491,7 @@ function renderJobsTab(): string {
                             `
                             : `<button type="button" class="btn btn-outline btn-xs" data-restore-job="${escapeHtml(job.id)}">Restore</button>`
                         }
-                        <button type="button" class="btn btn-danger btn-xs" data-del-job="${escapeHtml(job.id)}">Delete</button>
+                        ${isOwner() ? `<button type="button" class="btn btn-danger btn-xs" data-del-job="${escapeHtml(job.id)}">Delete</button>` : ""}
                       </div>
                     </td>
                   </tr>`;
@@ -1058,7 +1511,8 @@ function renderJobSeekerDetail(app: JobApplicationRecord): string {
   const targetRole = app.primaryTargetRole || app.positionApplyingFor || "General Candidate Profile";
   const openJobs = state.jobs.filter((j) => !j.archived && getJobStatusValue(j) === "open");
 
-  const reqResumeMailto = `mailto:${encodeURIComponent(app.email)}?subject=${encodeURIComponent(`Resume Request — ${targetRole} (${app.referenceNumber})`)}&body=${encodeURIComponent(`Hello ${app.fullName},\n\nThank you for sharing your profile for "${targetRole}" (${app.referenceNumber}) with Piers Fisher Agency. Whenever convenient, could you reply with a copy of your most recent resume (PDF, DOC, or DOCX)?\n\nBest regards,\nPiers Fisher Agency\n${CONTACT_EMAIL}`)}`;
+  const reqResumeMailto = `mailto:${encodeURIComponent(app.email)}?subject=${encodeURIComponent(`Resume Request — ${targetRole} (${app.referenceNumber})`)}&body=${encodeURIComponent(`Hello ${app.fullName},\n\nThank you for sharing your profile for "${targetRole}" (${app.referenceNumber}) with Piers Fisher Agency. Whenever convenient, please reply to this message with your most recent resume attached (PDF, DOC, or DOCX).\n\nBest regards,\nPiers Fisher Agency`)}`;
+  const matchedUploads = getMatchedResumeUploads(app);
 
   const salaryDisplay = app.salaryFlexible
     ? `${app.salaryMin || app.salaryMax ? `${app.salaryCurrency || "USD"} ${app.salaryMin || "—"} – ${app.salaryMax || "—"} (Flexible)` : "Flexible"}`
@@ -1122,7 +1576,7 @@ function renderJobSeekerDetail(app: JobApplicationRecord): string {
             .join("")}
         </select>
         <button type="button" class="btn btn-outline btn-xs" data-app-toggle-read="${escapeHtml(app.id)}">${app.read ? "Mark Unread" : "Mark Read"}</button>
-        <button type="button" class="btn btn-danger btn-xs" data-app-delete="${escapeHtml(app.id)}">Delete</button>
+        ${isOwner() ? `<button type="button" class="btn btn-danger btn-xs" data-app-delete="${escapeHtml(app.id)}">Delete</button>` : ""}
       </div>
     </div>
 
@@ -1204,6 +1658,36 @@ function renderJobSeekerDetail(app: JobApplicationRecord): string {
       </div>
     </div>
 
+    ${
+      matchedUploads.length > 0
+        ? `<div class="admin-detail-box" style="margin-top:1rem;">
+            <h4>Follow-up Resumes Received (${matchedUploads.length})</h4>
+            <ul style="list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:0.5rem;">
+              ${matchedUploads
+                .map(
+                  (u) => `<li style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;flex-wrap:wrap;padding:0.55rem 0.7rem;border:1px solid var(--border);border-radius:var(--radius-sm);">
+                    <div>
+                      <strong>${escapeHtml(u.resumeFileName)}</strong>
+                      <div class="meta-line">${escapeHtml(formatFileSize(u.resumeSizeBytes))} &middot; Ref ${escapeHtml(u.referenceNumber)} &middot; ${escapeHtml(formatDateTime(u.createdAt))}</div>
+                    </div>
+                    <div class="admin-row-actions">
+                      ${
+                        u.resumeStoragePath
+                          ? `<button type="button" class="btn btn-primary btn-xs" data-download-resume-path="${escapeHtml(u.resumeStoragePath)}">Download</button>`
+                          : sanitizeExternalUrl(u.resumeUrl)
+                            ? `<a href="${escapeHtml(sanitizeExternalUrl(u.resumeUrl))}" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-xs">Download</a>`
+                            : ""
+                      }
+                      ${isOwner() ? `<button type="button" class="btn btn-danger btn-xs" data-del-resume-upload="${escapeHtml(u.id)}">Delete</button>` : ""}
+                    </div>
+                  </li>`,
+                )
+                .join("")}
+            </ul>
+          </div>`
+        : ""
+    }
+
     <div class="admin-detail-box" style="margin-top:1rem;">
       <label class="form-label" for="admin-app-notes">Private Partner Notes (Admin only)</label>
       <textarea id="admin-app-notes" rows="3" class="form-textarea" placeholder="Add internal notes, matched roles, or follow-up dates...">${escapeHtml(app.adminNotes ?? "")}</textarea>
@@ -1225,7 +1709,8 @@ function renderApplicationDetail(app: JobApplicationRecord): string {
   const positionLine = app.companyName
     ? `${app.positionApplyingFor} (${app.companyName})`
     : app.positionApplyingFor || "Listed Position";
-  const reqResumeMailto = `mailto:${encodeURIComponent(app.email)}?subject=${encodeURIComponent(`Resume Request — ${positionLine} (${app.referenceNumber})`)}&body=${encodeURIComponent(`Hello ${app.fullName},\n\nThank you for submitting your application for ${positionLine} (${app.referenceNumber}) with Piers Fisher Agency. Could you please reply with a copy of your most recent resume (PDF, DOC, or DOCX)?\n\nBest regards,\nPiers Fisher Agency\n${CONTACT_EMAIL}`)}`;
+  const reqResumeMailto = `mailto:${encodeURIComponent(app.email)}?subject=${encodeURIComponent(`Resume Request — ${positionLine} (${app.referenceNumber})`)}&body=${encodeURIComponent(`Hello ${app.fullName},\n\nThank you for submitting your application for ${positionLine} (${app.referenceNumber}) with Piers Fisher Agency. Please reply to this message with your most recent resume attached (PDF, DOC, or DOCX).\n\nBest regards,\nPiers Fisher Agency`)}`;
+  const matchedUploads = getMatchedResumeUploads(app);
 
   const forwardSummary = [
     `Candidate: ${app.fullName}`,
@@ -1267,7 +1752,7 @@ function renderApplicationDetail(app: JobApplicationRecord): string {
           ).join("")}
         </select>
         <button type="button" class="btn btn-outline btn-xs" data-app-toggle-read="${escapeHtml(app.id)}">${app.read ? "Mark Unread" : "Mark Read"}</button>
-        <button type="button" class="btn btn-danger btn-xs" data-app-delete="${escapeHtml(app.id)}">Delete</button>
+        ${isOwner() ? `<button type="button" class="btn btn-danger btn-xs" data-app-delete="${escapeHtml(app.id)}">Delete</button>` : ""}
       </div>
     </div>
 
@@ -1330,6 +1815,36 @@ function renderApplicationDetail(app: JobApplicationRecord): string {
                 `;
               }).join("")}
             </dl>
+          </div>`
+        : ""
+    }
+
+    ${
+      matchedUploads.length > 0
+        ? `<div class="admin-detail-box" style="margin-top:1rem;">
+            <h4>Follow-up Resumes Received (${matchedUploads.length})</h4>
+            <ul style="list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:0.5rem;">
+              ${matchedUploads
+                .map(
+                  (u) => `<li style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;flex-wrap:wrap;padding:0.55rem 0.7rem;border:1px solid var(--border);border-radius:var(--radius-sm);">
+                    <div>
+                      <strong>${escapeHtml(u.resumeFileName)}</strong>
+                      <div class="meta-line">${escapeHtml(formatFileSize(u.resumeSizeBytes))} &middot; Ref ${escapeHtml(u.referenceNumber)} &middot; ${escapeHtml(formatDateTime(u.createdAt))}</div>
+                    </div>
+                    <div class="admin-row-actions">
+                      ${
+                        u.resumeStoragePath
+                          ? `<button type="button" class="btn btn-primary btn-xs" data-download-resume-path="${escapeHtml(u.resumeStoragePath)}">Download</button>`
+                          : sanitizeExternalUrl(u.resumeUrl)
+                            ? `<a href="${escapeHtml(sanitizeExternalUrl(u.resumeUrl))}" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-xs">Download</a>`
+                            : ""
+                      }
+                      ${isOwner() ? `<button type="button" class="btn btn-danger btn-xs" data-del-resume-upload="${escapeHtml(u.id)}">Delete</button>` : ""}
+                    </div>
+                  </li>`,
+                )
+                .join("")}
+            </ul>
           </div>`
         : ""
     }
@@ -1509,7 +2024,7 @@ function renderMessagesTab(): string {
                 </div>
                 <div class="admin-row-actions">
                   <button type="button" class="btn btn-outline btn-xs" data-msg-toggle-read="${escapeHtml(selected.id)}">${selected.read ? "Mark Unread" : "Mark Read"}</button>
-                  <button type="button" class="btn btn-danger btn-xs" data-msg-delete="${escapeHtml(selected.id)}">Delete</button>
+                  ${isOwner() ? `<button type="button" class="btn btn-danger btn-xs" data-msg-delete="${escapeHtml(selected.id)}">Delete</button>` : ""}
                 </div>
               </div>
               <div class="admin-detail-actions">
@@ -1592,7 +2107,7 @@ function renderPlacementsTab(): string {
                       <p class="meta-line">${escapeHtml(p.company)} &middot; ${escapeHtml(p.location)} &middot; ${escapeHtml(p.placedDate)}</p>
                       ${p.testimonial ? `<p class="admin-placement-quote">&ldquo;${escapeHtml(p.testimonial)}&rdquo;</p>` : ""}
                     </div>
-                    <button type="button" class="btn btn-danger btn-xs" data-del-placement="${escapeHtml(p.id)}">Delete</button>
+                    ${isOwner() ? `<button type="button" class="btn btn-danger btn-xs" data-del-placement="${escapeHtml(p.id)}">Delete</button>` : ""}
                   </li>`,
                   )
                   .join("")}
@@ -1672,7 +2187,7 @@ function renderReviewsTab(): string {
                     <button type="button" class="btn btn-outline btn-xs" data-rev-edit="${escapeHtml(r.id)}">Edit</button>
                     <button type="button" class="btn btn-outline btn-xs" data-rev-feature="${escapeHtml(r.id)}">${r.featured ? "Unfeature" : "Feature"}</button>
                     ${mailHref ? `<a href="${mailHref}" class="btn btn-outline btn-xs">Reply by email</a>` : ""}
-                    <button type="button" class="btn btn-danger btn-xs" data-rev-delete="${escapeHtml(r.id)}">Delete</button>
+                    ${isOwner() ? `<button type="button" class="btn btn-danger btn-xs" data-rev-delete="${escapeHtml(r.id)}">Delete</button>` : ""}
                   </div>
                 </article>`;
             })
@@ -1737,8 +2252,8 @@ function renderReviewsTab(): string {
         <p class="meta-line">Moderate website submissions, add collected client feedback, and manage what appears on /reviews.</p>
       </div>
       <div class="admin-head-actions">
-        <button type="button" class="btn btn-outline btn-sm" id="export-reviews-csv">Export CSV</button>
-        ${sampleCount > 0 ? `<button type="button" class="btn btn-danger btn-sm" id="delete-sample-reviews-btn">Delete all sample reviews (${sampleCount})</button>` : ""}
+        ${isOwner() ? `<button type="button" class="btn btn-outline btn-sm" id="export-reviews-csv">Export CSV</button>` : ""}
+        ${isOwner() && sampleCount > 0 ? `<button type="button" class="btn btn-danger btn-sm" id="delete-sample-reviews-btn">Delete all sample reviews (${sampleCount})</button>` : ""}
       </div>
     </div>
 
@@ -1891,11 +2406,7 @@ function renderContentTab(): string {
         <label class="form-label" for="sc-tag">Hero Tagline</label>
         <textarea id="sc-tag" name="heroTagline" rows="2" class="form-textarea">${escapeHtml(c.heroTagline)}</textarea>
       </div>
-      <div class="form-grid form-grid-3">
-        <div class="form-field">
-          <label class="form-label" for="sc-phone">Contact Phone</label>
-          <input id="sc-phone" name="contactPhone" class="form-input" value="${escapeHtml(c.contactPhone)}" />
-        </div>
+      <div class="form-grid form-grid-2">
         <div class="form-field">
           <label class="form-label" for="sc-addr1">Address Line 1</label>
           <input id="sc-addr1" name="contactAddressLine1" class="form-input" value="${escapeHtml(c.contactAddressLine1)}" />
@@ -2166,162 +2677,36 @@ function exportMessagesCsv(): void {
 }
 
 function renderImagesTab(): string {
-  const catOptions = SITE_IMAGE_CATEGORIES.map(
-    (c) => `<option value="${c}">${c}</option>`,
-  ).join("");
-  const placementOptions = SITE_IMAGE_PLACEMENTS.map(
-    (p) => `<option value="${escapeHtml(p)}">${p ? escapeHtml(p) : "No specific placement"}</option>`,
-  ).join("");
+  const catOptions = (selected: string): string =>
+    SITE_IMAGE_CATEGORIES.map(
+      (c) => `<option value="${c}"${selected === c ? " selected" : ""}>${c}</option>`,
+    ).join("");
+  const placementOptions = (selected: string): string =>
+    SITE_IMAGE_PLACEMENTS.map(
+      (p) => `<option value="${escapeHtml(p)}"${selected === p ? " selected" : ""}>${p ? escapeHtml(p) : "No specific placement"}</option>`,
+    ).join("");
 
   const term = state.imageSearch.trim().toLowerCase();
   const filtered = state.siteImages.filter((img) => {
     if (state.imageFilterCategory && img.category !== state.imageFilterCategory) return false;
     if (term) {
-      const hay = `${img.altText} ${img.category} ${img.placement ?? ""} ${img.url}`.toLowerCase();
+      const hay = `${img.altText} ${img.category} ${img.placement ?? ""}`.toLowerCase();
       if (!hay.includes(term)) return false;
     }
     return true;
   });
 
   const selectedSet = new Set(state.selectedImageIds.filter((id) => filtered.some((i) => i.id === id)));
-
-  const addPanel =
-    state.imageAddMode === "link"
-      ? `
-        <form id="admin-image-link-form" class="admin-card admin-form">
-          <h3>Add Image by Web URL</h3>
-          <p class="admin-rights-warning">Only use images you have the right to use. The source URL is kept for reference.</p>
-          <div class="form-grid form-grid-2">
-            <div class="form-field">
-              <label class="form-label" for="img-link-url">Image URL *</label>
-              <div style="display:flex;gap:0.5rem;">
-                <input id="img-link-url" name="url" type="url" class="form-input" required placeholder="https://..." value="${escapeHtml(state.imagePreviewUrl)}" />
-                <button type="button" class="btn btn-outline btn-xs" id="img-preview-btn" style="white-space:nowrap;">Verify Preview</button>
-              </div>
-              ${
-                state.imagePreviewStatus === "checking"
-                  ? `<span class="meta-line">Checking that the image loads...</span>`
-                  : state.imagePreviewStatus === "ok"
-                    ? `<span class="meta-line" style="color:var(--success);font-weight:600;">Image loaded and verified.</span>`
-                    : state.imagePreviewStatus === "error"
-                      ? `<span class="meta-line" style="color:var(--danger);font-weight:600;">Could not load this image URL. Please check it before saving.</span>`
-                      : ""
-              }
-            </div>
-            <div class="form-field">
-              <label class="form-label" for="img-link-alt">Alt Text (required) *</label>
-              <input id="img-link-alt" name="altText" class="form-input" required maxlength="300" placeholder="Executive team reviewing strategy in sunlit boardroom" />
-            </div>
-          </div>
-          <div class="form-grid form-grid-3">
-            <div class="form-field">
-              <label class="form-label" for="img-link-cat">Category *</label>
-              <select id="img-link-cat" name="category" class="form-select">${catOptions}</select>
-            </div>
-            <div class="form-field">
-              <label class="form-label" for="img-link-placement">Section Placement (optional)</label>
-              <select id="img-link-placement" name="placement" class="form-select">${placementOptions}</select>
-            </div>
-            <div class="form-field" style="justify-content:flex-end;">
-              <label class="app-check-card" style="padding:0.55rem 0.75rem;">
-                <input type="checkbox" name="active" checked />
-                <span>Active immediately</span>
-              </label>
-            </div>
-          </div>
-          ${
-            state.imagePreviewUrl && sanitizeExternalUrl(state.imagePreviewUrl)
-              ? `<div class="admin-img-live-preview">
-                  <img src="${escapeHtml(sanitizeExternalUrl(state.imagePreviewUrl))}" alt="Preview" />
-                </div>`
-              : ""
-          }
-          <div style="display:flex;justify-content:flex-end;">
-            <button type="submit" class="btn btn-primary btn-sm" id="img-link-save-btn">Save Image</button>
-          </div>
-        </form>
-      `
-      : state.imageAddMode === "upload"
-        ? `
-          <form id="admin-image-upload-form" class="admin-card admin-form">
-            <h3>Upload Image from Device</h3>
-            <p class="meta-line">Uploads directly to Firebase Storage under <code>/siteImages/</code>. Accepts JPG, PNG, or WebP up to 5 MB.</p>
-            <p class="admin-rights-warning">Only use images you have the right to use.</p>
-            <div class="form-grid form-grid-2">
-              <div class="form-field">
-                <label class="form-label" for="img-up-file">Image File (JPG, PNG, WebP, max 5 MB) *</label>
-                <input id="img-up-file" name="file" type="file" accept="image/jpeg,image/png,image/webp" class="form-input" required />
-              </div>
-              <div class="form-field">
-                <label class="form-label" for="img-up-alt">Alt Text (required) *</label>
-                <input id="img-up-alt" name="altText" class="form-input" required maxlength="300" placeholder="Describe the image for accessibility" />
-              </div>
-            </div>
-            <div class="form-grid form-grid-3">
-              <div class="form-field">
-                <label class="form-label" for="img-up-cat">Category *</label>
-                <select id="img-up-cat" name="category" class="form-select">${catOptions}</select>
-              </div>
-              <div class="form-field">
-                <label class="form-label" for="img-up-placement">Section Placement (optional)</label>
-                <select id="img-up-placement" name="placement" class="form-select">${placementOptions}</select>
-              </div>
-              <div class="form-field" style="justify-content:flex-end;">
-                <label class="app-check-card" style="padding:0.55rem 0.75rem;">
-                  <input type="checkbox" name="active" checked />
-                  <span>Active immediately</span>
-                </label>
-              </div>
-            </div>
-            ${
-              state.imageUploadProgress !== null
-                ? `<div class="admin-upload-bar-wrap">
-                    <div class="admin-upload-bar" style="width:${state.imageUploadProgress}%;"></div>
-                    <span>Uploading&hellip; ${state.imageUploadProgress}%</span>
-                  </div>`
-                : ""
-            }
-            <div style="display:flex;justify-content:flex-end;">
-              <button type="submit" class="btn btn-primary btn-sm" id="img-up-save-btn">Upload &amp; Save</button>
-            </div>
-          </form>
-        `
-        : `
-          <form id="admin-image-bulk-form" class="admin-card admin-form">
-            <h3>Bulk Add Image URLs</h3>
-            <p class="admin-rights-warning">Only use images you have the right to use. Each URL is stored for reference.</p>
-            <div class="form-field">
-              <label class="form-label" for="img-bulk-urls">Paste one image URL per line (max 50 at once) *</label>
-              <textarea id="img-bulk-urls" name="urls" rows="5" class="form-textarea" required placeholder="https://example.com/photo-1.jpg&#10;https://example.com/photo-2.webp"></textarea>
-            </div>
-            <div class="form-grid form-grid-3">
-              <div class="form-field">
-                <label class="form-label" for="img-bulk-cat">Category *</label>
-                <select id="img-bulk-cat" name="category" class="form-select">${catOptions}</select>
-              </div>
-              <div class="form-field">
-                <label class="form-label" for="img-bulk-placement">Section Placement (optional)</label>
-                <select id="img-bulk-placement" name="placement" class="form-select">${placementOptions}</select>
-              </div>
-              <div class="form-field">
-                <label class="form-label" for="img-bulk-alt">Default Alt Text Prefix *</label>
-                <input id="img-bulk-alt" name="altPrefix" class="form-input" required maxlength="240" placeholder="Executive office suite" />
-              </div>
-            </div>
-            <div style="display:flex;justify-content:flex-end;">
-              <button type="submit" class="btn btn-primary btn-sm" id="img-bulk-save-btn">Bulk Add Images</button>
-            </div>
-          </form>
-        `;
+  const readyCount = state.imageQueue.filter((q) => q.status === "ready" || q.status === "error").length;
 
   return `
     <div class="admin-section-head">
       <div>
         <h2>Website Images</h2>
-        <p class="meta-line">Add, upload, reorder, activate, or remove images across hero slides, mosaics, marquees, gallery, blog cards, and job fallbacks.</p>
+        <p class="meta-line">Upload images directly from your device (JPG, PNG, or WebP, max 5 MB each). Images are automatically resized to max 2000 px, compressed, and stripped of EXIF metadata before upload.</p>
       </div>
       <div class="admin-head-actions">
-        <input id="admin-img-search" type="search" class="form-input admin-search-input" placeholder="Search alt text or URL..." value="${escapeHtml(state.imageSearch)}" />
+        <input id="admin-img-search" type="search" class="form-input admin-search-input" placeholder="Search alt text or category..." value="${escapeHtml(state.imageSearch)}" />
         <select id="admin-img-cat-filter" class="form-select admin-inline-select" aria-label="Filter images by category">
           <option value="">All categories</option>
           ${SITE_IMAGE_CATEGORIES.map(
@@ -2331,13 +2716,80 @@ function renderImagesTab(): string {
       </div>
     </div>
 
-    <div class="admin-subtabs" role="tablist" aria-label="Add image mode">
-      <button type="button" class="admin-subtab${state.imageAddMode === "link" ? " is-active" : ""}" data-img-add-mode="link">Add by Web URL</button>
-      <button type="button" class="admin-subtab${state.imageAddMode === "upload" ? " is-active" : ""}" data-img-add-mode="upload">Upload File</button>
-      <button type="button" class="admin-subtab${state.imageAddMode === "bulk" ? " is-active" : ""}" data-img-add-mode="bulk">Bulk Add URLs</button>
-    </div>
+    <div class="admin-card admin-form">
+      <div class="admin-card-head">
+        <h3>Upload images</h3>
+        ${
+          readyCount > 0
+            ? `<button type="button" class="btn btn-primary btn-sm" id="img-queue-upload-all">Upload ${readyCount} image${readyCount === 1 ? "" : "s"}</button>`
+            : ""
+        }
+      </div>
+      <div id="admin-img-dropzone" style="border:1.5px dashed var(--border-strong, var(--border));border-radius:var(--radius-md);padding:1.25rem;text-align:center;display:flex;flex-direction:column;gap:0.65rem;align-items:center;">
+        <p style="margin:0;font-weight:600;">Drop JPG, PNG, or WebP images here</p>
+        <p class="meta-line" style="margin:0;">Select one or multiple files (max 5 MB each). Alt text is required before saving.</p>
+        <input id="img-multi-file-input" type="file" multiple accept="image/jpeg,image/png,image/webp" class="form-input" style="max-width:360px;" />
+      </div>
 
-    ${addPanel}
+      ${
+        state.imageQueue.length > 0
+          ? `<div style="display:flex;flex-direction:column;gap:0.75rem;margin-top:0.85rem;">
+              ${state.imageQueue
+                .map(
+                  (item) => `
+                <div class="admin-card" style="padding:0.85rem;display:grid;grid-template-columns:84px 1fr;gap:0.85rem;align-items:start;" data-queue-id="${escapeHtml(item.id)}">
+                  <img src="${escapeHtml(item.previewUrl)}" alt="" style="width:84px;height:64px;object-fit:cover;border-radius:8px;border:1px solid var(--border);" />
+                  <div style="display:flex;flex-direction:column;gap:0.55rem;">
+                    <div style="display:flex;justify-content:space-between;gap:0.5rem;align-items:center;flex-wrap:wrap;">
+                      <div>
+                        <strong>${escapeHtml(item.fileName)}</strong>
+                        <span class="meta-line" style="margin-left:0.4rem;">${escapeHtml(formatFileSize(item.sizeBytes))}</span>
+                      </div>
+                      <div class="admin-row-actions">
+                        ${item.status === "uploading" ? `<button type="button" class="btn btn-outline btn-xs" data-queue-cancel="${escapeHtml(item.id)}">Cancel</button>` : ""}
+                        ${item.status !== "uploading" ? `<button type="button" class="btn btn-outline btn-xs" data-queue-remove="${escapeHtml(item.id)}">Remove</button>` : ""}
+                      </div>
+                    </div>
+                    <div class="form-grid form-grid-3">
+                      <div class="form-field">
+                        <label class="form-label">Alt Text *</label>
+                        <input class="form-input" data-queue-alt="${escapeHtml(item.id)}" maxlength="300" required placeholder="Describe this image" value="${escapeHtml(item.altText)}"${item.status === "uploading" ? " disabled" : ""} />
+                      </div>
+                      <div class="form-field">
+                        <label class="form-label">Category *</label>
+                        <select class="form-select" data-queue-cat="${escapeHtml(item.id)}"${item.status === "uploading" ? " disabled" : ""}>${catOptions(item.category)}</select>
+                      </div>
+                      <div class="form-field">
+                        <label class="form-label">Placement</label>
+                        <select class="form-select" data-queue-place="${escapeHtml(item.id)}"${item.status === "uploading" ? " disabled" : ""}>${placementOptions(item.placement)}</select>
+                      </div>
+                    </div>
+                    <label class="app-check-card" style="max-width:220px;padding:0.45rem 0.65rem;">
+                      <input type="checkbox" data-queue-active="${escapeHtml(item.id)}"${item.active ? " checked" : ""}${item.status === "uploading" ? " disabled" : ""} />
+                      <span>Active immediately</span>
+                    </label>
+                    ${
+                      item.status === "uploading"
+                        ? `<div class="admin-upload-bar-wrap">
+                            <div class="admin-upload-bar" style="width:${item.progress}%;"></div>
+                            <span>Uploading&hellip; ${item.progress}%</span>
+                          </div>`
+                        : item.status === "done"
+                          ? `<span class="meta-line" style="color:var(--success);font-weight:600;">Uploaded &amp; saved.</span>`
+                          : item.status === "cancelled"
+                            ? `<span class="meta-line">Upload cancelled.</span>`
+                            : item.error
+                              ? `<span class="meta-line" style="color:var(--danger);font-weight:600;">${escapeHtml(item.error)}</span>`
+                              : ""
+                    }
+                  </div>
+                </div>`,
+                )
+                .join("")}
+            </div>`
+          : ""
+      }
+    </div>
 
     <div class="admin-card" style="margin-top:1.25rem;">
       <div class="admin-card-head">
@@ -2352,7 +2804,7 @@ function renderImagesTab(): string {
               <div class="admin-row-actions">
                 <button type="button" class="btn btn-outline btn-xs" data-bulk-img-action="activate">Activate</button>
                 <button type="button" class="btn btn-outline btn-xs" data-bulk-img-action="deactivate">Deactivate</button>
-                <button type="button" class="btn btn-danger btn-xs" data-bulk-img-action="delete">Delete</button>
+                ${isOwner() ? `<button type="button" class="btn btn-danger btn-xs" data-bulk-img-action="delete">Delete</button>` : ""}
                 <button type="button" class="link-btn" data-bulk-img-clear>Clear</button>
               </div>
             </div>`
@@ -2361,19 +2813,20 @@ function renderImagesTab(): string {
 
       ${
         filtered.length === 0
-          ? `<p class="admin-empty-copy">No images stored in <code>siteImages</code> yet. The live site safely falls back to the built-in archive until you add images above.</p>`
+          ? `<p class="admin-empty-copy">No images uploaded to <code>siteImages</code> yet. The live site safely falls back to the built-in defaults in <code>src/data/images.ts</code> until you upload images above.</p>`
           : `<div class="admin-images-grid" data-images-grid>
               ${filtered
                 .map((img) => {
                   const checked = selectedSet.has(img.id);
+                  const isLegacyLink = img.source !== "upload" || isExternalLinkUrl(img.url, img.storagePath);
                   return `
                 <article class="admin-image-card${img.active ? "" : " is-inactive"}" draggable="true" data-img-card="${escapeHtml(img.id)}">
                   <div class="admin-image-thumb">
-                    <img src="${escapeHtml(img.url)}" alt="${escapeHtml(img.altText)}" loading="lazy" />
+                    <img src="${escapeHtml(sanitizeExternalUrl(img.url))}" alt="${escapeHtml(img.altText)}" loading="lazy" />
                     <label class="admin-img-select">
                       <input type="checkbox" data-img-select="${escapeHtml(img.id)}" aria-label="Select image"${checked ? " checked" : ""} />
                     </label>
-                    <span class="admin-img-source-tag">${img.source === "upload" ? "Upload" : "URL"}</span>
+                    <span class="admin-img-source-tag${isLegacyLink ? " is-warn" : ""}">${isLegacyLink ? "External link" : "Upload"}</span>
                   </div>
                   <div class="admin-image-body">
                     <div class="admin-image-meta">
@@ -2385,7 +2838,8 @@ function renderImagesTab(): string {
                     <div class="admin-row-actions" style="margin-top:auto;padding-top:0.45rem;">
                       <button type="button" class="btn btn-outline btn-xs" data-toggle-img="${escapeHtml(img.id)}">${img.active ? "Deactivate" : "Activate"}</button>
                       <button type="button" class="btn btn-outline btn-xs" data-edit-img="${escapeHtml(img.id)}">Edit</button>
-                      <button type="button" class="btn btn-danger btn-xs" data-del-img="${escapeHtml(img.id)}">Delete</button>
+                      ${isLegacyLink ? `<button type="button" class="btn btn-gold btn-xs" data-replace-img="${escapeHtml(img.id)}">Replace with upload</button>` : ""}
+                      ${isOwner() ? `<button type="button" class="btn btn-danger btn-xs" data-del-img="${escapeHtml(img.id)}">Delete</button>` : ""}
                     </div>
                   </div>
                 </article>`;
@@ -2397,12 +2851,73 @@ function renderImagesTab(): string {
   `;
 }
 
+function renderTeamTab(): string {
+  if (!isOwner()) {
+    return `<div class="admin-card"><p class="admin-empty-copy">Team management is restricted to workspace owners.</p></div>`;
+  }
+  const activeOwners = state.admins.filter((m) => m.active && m.role === "owner").length;
+  return `
+    <div class="admin-section-head">
+      <div>
+        <h2>Team</h2>
+        <p class="meta-line">Manage Partner Console accounts with email and password login. Creating, deactivating, or removing team members uses Firebase Cloud Functions (requires the Blaze plan).</p>
+      </div>
+      <div class="admin-head-actions">
+        <button type="button" class="btn btn-primary btn-sm" id="team-add-member-btn">+ Add team member</button>
+      </div>
+    </div>
+
+    <div class="admin-card admin-table-wrap">
+      ${
+        state.admins.length === 0
+          ? `<p class="admin-empty-copy" style="padding:1.25rem;">No team members loaded yet.</p>`
+          : `<table class="admin-table">
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Email</th>
+                  <th>Role</th>
+                  <th>Status</th>
+                  <th>Last login</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${state.admins
+                  .map((m) => {
+                    const isSelf = m.id === state.user?.uid;
+                    const isLastOwner = m.active && m.role === "owner" && activeOwners <= 1;
+                    return `
+                  <tr>
+                    <td><strong>${escapeHtml(m.name)}</strong>${isSelf ? ` <span class="admin-tag">You</span>` : ""}</td>
+                    <td>${escapeHtml(m.email)}</td>
+                    <td><span class="admin-tag${m.role === "owner" ? " is-featured" : ""}">${m.role === "owner" ? "Owner" : "Member"}</span></td>
+                    <td><span class="admin-status-pill ${m.active ? "is-open" : "is-archived"}">${m.active ? "Active" : "Deactivated"}</span></td>
+                    <td style="white-space:nowrap;">${escapeHtml(formatDateTime(m.lastLoginAt))}</td>
+                    <td>
+                      <div class="admin-row-actions">
+                        <button type="button" class="btn btn-outline btn-xs" data-team-role="${escapeHtml(m.id)}" data-target-role="${m.role === "owner" ? "member" : "owner"}"${isSelf && isLastOwner ? " disabled title=\"Cannot demote the last active owner\"" : ""}>Make ${m.role === "owner" ? "Member" : "Owner"}</button>
+                        <button type="button" class="btn btn-outline btn-xs" data-team-active="${escapeHtml(m.id)}" data-target-active="${m.active ? "0" : "1"}"${isSelf ? " disabled title=\"You cannot deactivate your own account\"" : ""}>${m.active ? "Deactivate" : "Reactivate"}</button>
+                        <button type="button" class="btn btn-outline btn-xs" data-team-reset="${escapeHtml(m.email)}">Send password reset email</button>
+                        <button type="button" class="btn btn-danger btn-xs" data-team-remove="${escapeHtml(m.id)}"${isSelf ? " disabled title=\"You cannot remove your own account\"" : ""}>Remove</button>
+                      </div>
+                    </td>
+                  </tr>`;
+                  })
+                  .join("")}
+              </tbody>
+            </table>`
+      }
+    </div>
+  `;
+}
+
 function renderActivityTab(): string {
   const term = state.auditSearch.trim().toLowerCase();
   const filtered = state.auditLogs.filter((entry) => {
     if (state.auditEntityFilter && entry.entityType !== state.auditEntityFilter) return false;
     if (term) {
-      const hay = `${entry.actorEmail} ${entry.action} ${entry.entityType} ${entry.entityLabel} ${entry.details ?? ""}`.toLowerCase();
+      const hay = `${entry.actorName ?? ""} ${entry.actorEmail} ${entry.action} ${entry.entityType} ${entry.entityLabel} ${entry.details ?? ""}`.toLowerCase();
       if (!hay.includes(term)) return false;
     }
     return true;
@@ -2412,7 +2927,7 @@ function renderActivityTab(): string {
     <div class="admin-section-head">
       <div>
         <h2>Activity &amp; Audit Log</h2>
-        <p class="meta-line">Immutable record of admin changes across jobs, placements, images, applications, messages, and site content.</p>
+        <p class="meta-line">Immutable record of team changes across jobs, placements, images, applications, messages, reviews, team accounts, and site content.</p>
       </div>
       <div class="admin-head-actions">
         <input id="admin-audit-search" type="search" class="form-input admin-search-input" placeholder="Search activity..." value="${escapeHtml(state.auditSearch)}" />
@@ -2423,6 +2938,8 @@ function renderActivityTab(): string {
           <option value="siteImage"${state.auditEntityFilter === "siteImage" ? " selected" : ""}>Images</option>
           <option value="application"${state.auditEntityFilter === "application" ? " selected" : ""}>Applications</option>
           <option value="message"${state.auditEntityFilter === "message" ? " selected" : ""}>Messages</option>
+          <option value="review"${state.auditEntityFilter === "review" ? " selected" : ""}>Reviews</option>
+          <option value="team"${state.auditEntityFilter === "team" ? " selected" : ""}>Team</option>
           <option value="siteContent"${state.auditEntityFilter === "siteContent" ? " selected" : ""}>Site Content</option>
         </select>
       </div>
@@ -2448,7 +2965,9 @@ function renderActivityTab(): string {
                     (entry) => `
                   <tr>
                     <td style="white-space:nowrap;">${escapeHtml(formatDateTime(entry.createdAt))}</td>
-                    <td>${escapeHtml(entry.actorEmail)}</td>
+                    <td>
+                      ${entry.actorName ? `<strong>${escapeHtml(entry.actorName)}</strong><div class="meta-line">${escapeHtml(entry.actorEmail)}</div>` : escapeHtml(entry.actorEmail)}
+                    </td>
                     <td><span class="admin-tag">${escapeHtml(entry.action)}</span></td>
                     <td>
                       <strong>${escapeHtml(entry.entityLabel || entry.entityId)}</strong>
@@ -2558,6 +3077,7 @@ function renderAdminDialog(): string {
 
   if (d.kind === "editImage") {
     const img = d.image;
+    const isLegacyLink = img.source !== "upload" || isExternalLinkUrl(img.url, img.storagePath);
     return `
       <div class="admin-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="admin-dialog-title">
         <div class="admin-modal-card">
@@ -2567,7 +3087,7 @@ function renderAdminDialog(): string {
           </div>
           <form id="dialog-edit-image-form" class="admin-form">
             <div class="admin-img-live-preview" style="max-height:160px;">
-              <img src="${escapeHtml(img.url)}" alt="${escapeHtml(img.altText)}" />
+              <img src="${escapeHtml(sanitizeExternalUrl(img.url))}" alt="${escapeHtml(img.altText)}" />
             </div>
             <div class="form-field">
               <label class="form-label" for="ed-img-alt">Alt Text *</label>
@@ -2591,10 +3111,48 @@ function renderAdminDialog(): string {
               <input type="checkbox" name="active"${img.active ? " checked" : ""} />
               <span>Active (visible on the website)</span>
             </label>
-            <p class="meta-line" style="margin:0;overflow-wrap:anywhere;">Source (${escapeHtml(img.source)}): ${escapeHtml(img.url)}</p>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:0.5rem;flex-wrap:wrap;">
+              <span class="admin-tag${isLegacyLink ? " is-warn" : ""}">${isLegacyLink ? "External link" : "Device upload"}</span>
+              ${isLegacyLink ? `<button type="button" class="btn btn-gold btn-xs" data-replace-img="${escapeHtml(img.id)}">Replace with upload</button>` : ""}
+            </div>
             <div class="admin-head-actions" style="justify-content:flex-end;margin-top:0.5rem;">
               <button type="button" class="btn btn-outline btn-sm" data-close-dialog>Cancel</button>
               <button type="submit" class="btn btn-primary btn-sm">Save Changes</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    `;
+  }
+
+  if (d.kind === "replaceImage") {
+    const img = d.image;
+    return `
+      <div class="admin-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="admin-dialog-title">
+        <div class="admin-modal-card">
+          <div class="admin-modal-head">
+            <h3 id="admin-dialog-title">Replace with Upload</h3>
+            <button type="button" class="admin-banner-close" data-close-dialog aria-label="Close">&times;</button>
+          </div>
+          <p class="meta-line" style="margin:0 0 0.75rem;">Upload a JPG, PNG, or WebP file (max 5 MB) from your device to replace the external link for <strong>${escapeHtml(img.altText)}</strong>.</p>
+          <form id="dialog-replace-image-form" class="admin-form">
+            <div class="form-field">
+              <label class="form-label" for="replace-img-file">Select replacement image *</label>
+              <input id="replace-img-file" type="file" accept="image/jpeg,image/png,image/webp" class="form-input" required />
+            </div>
+            ${
+              state.replaceImageProgress !== null
+                ? `<div class="admin-upload-bar-wrap">
+                    <div class="admin-upload-bar" style="width:${state.replaceImageProgress}%;"></div>
+                    <span>Uploading&hellip; ${state.replaceImageProgress}%</span>
+                    <button type="button" class="btn btn-outline btn-xs" id="dialog-replace-cancel">Cancel</button>
+                  </div>`
+                : ""
+            }
+            ${state.replaceImageError ? `<p class="meta-line" style="color:var(--danger);font-weight:600;margin:0;">${escapeHtml(state.replaceImageError)}</p>` : ""}
+            <div class="admin-head-actions" style="justify-content:flex-end;margin-top:0.5rem;">
+              <button type="button" class="btn btn-outline btn-sm" data-close-dialog>Cancel</button>
+              <button type="submit" class="btn btn-primary btn-sm" id="dialog-replace-submit">Upload &amp; Replace</button>
             </div>
           </form>
         </div>
@@ -2657,13 +3215,13 @@ function renderAdminDialog(): string {
           </div>
           ${
             ordered.length === 0
-              ? `<p class="admin-empty-copy">No active images in the library yet. Add images in the Images tab or paste a custom URL directly into the job form.</p>`
+              ? `<p class="admin-empty-copy">No active images in the library yet. Upload images in the Images tab or upload directly in the job editor.</p>`
               : `<div class="admin-picker-grid">
                   ${ordered
                     .map(
                       (img) => `
-                    <button type="button" class="admin-picker-item" data-pick-job-image="${escapeHtml(img.url)}">
-                      <img src="${escapeHtml(img.url)}" alt="${escapeHtml(img.altText)}" loading="lazy" />
+                    <button type="button" class="admin-picker-item" data-pick-job-image="${escapeHtml(img.url)}" data-pick-job-image-path="${escapeHtml(img.storagePath ?? "")}">
+                      <img src="${escapeHtml(sanitizeExternalUrl(img.url))}" alt="${escapeHtml(img.altText)}" loading="lazy" />
                       <span>${escapeHtml(img.altText)}</span>
                     </button>`,
                     )
@@ -2779,6 +3337,120 @@ function renderAdminDialog(): string {
     `;
   }
 
+  if (d.kind === "addTeamMember") {
+    return `
+      <div class="admin-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="admin-dialog-title">
+        <div class="admin-modal-card">
+          <div class="admin-modal-head">
+            <h3 id="admin-dialog-title">Add team member</h3>
+            <button type="button" class="admin-banner-close" data-close-dialog aria-label="Close">&times;</button>
+          </div>
+          <p class="meta-line" style="margin:0 0 0.85rem;">A unique temporary password will be generated and shown once after creation.</p>
+          <form id="dialog-add-team-form" class="admin-form">
+            <div class="form-field">
+              <label class="form-label" for="tm-name">Full name *</label>
+              <input id="tm-name" name="name" class="form-input" required maxlength="160" />
+            </div>
+            <div class="form-field">
+              <label class="form-label" for="tm-email">Email address *</label>
+              <input id="tm-email" name="email" type="email" class="form-input" required maxlength="200" />
+            </div>
+            <div class="form-field">
+              <label class="form-label" for="tm-role">Role *</label>
+              <select id="tm-role" name="role" class="form-select">
+                <option value="member">Member (manage content, no deletes/team/CSV)</option>
+                <option value="owner">Owner (full access)</option>
+              </select>
+            </div>
+            <div class="admin-head-actions" style="justify-content:flex-end;margin-top:0.5rem;">
+              <button type="button" class="btn btn-outline btn-sm" data-close-dialog>Cancel</button>
+              <button type="submit" class="btn btn-primary btn-sm" id="dialog-add-team-submit">Create account</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    `;
+  }
+
+  if (d.kind === "tempPasswordOnce") {
+    return `
+      <div class="admin-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="admin-dialog-title">
+        <div class="admin-modal-card">
+          <div class="admin-modal-head">
+            <h3 id="admin-dialog-title">Temporary Password Created</h3>
+            <button type="button" class="admin-banner-close" data-close-dialog aria-label="Close">&times;</button>
+          </div>
+          <p style="margin:0 0 0.75rem;line-height:1.55;">
+            <strong>${escapeHtml(d.name)}</strong> (${escapeHtml(d.email)}) was added as <strong>${d.role === "owner" ? "Owner" : "Member"}</strong>.
+            Copy this temporary password now — it will <strong>not</strong> be shown again. Ask them to change it in <strong>My account</strong> after signing in.
+          </p>
+          <div style="display:flex;gap:0.5rem;align-items:center;margin-bottom:1rem;">
+            <code id="temp-password-value" style="flex:1;padding:0.65rem 0.85rem;border:1px solid var(--border);border-radius:var(--radius-sm);font-size:0.95rem;user-select:all;">${escapeHtml(d.tempPassword)}</code>
+            <button type="button" class="btn btn-gold btn-sm" id="copy-temp-password-btn">Copy</button>
+          </div>
+          <div class="admin-head-actions" style="justify-content:flex-end;">
+            <button type="button" class="btn btn-primary btn-sm" data-close-dialog>Done</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  if (d.kind === "removeTeamMember") {
+    return `
+      <div class="admin-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="admin-dialog-title">
+        <div class="admin-modal-card">
+          <div class="admin-modal-head">
+            <h3 id="admin-dialog-title">Remove team member</h3>
+            <button type="button" class="admin-banner-close" data-close-dialog aria-label="Close">&times;</button>
+          </div>
+          <p style="margin:0 0 0.85rem;line-height:1.55;">
+            Permanently remove <strong>${escapeHtml(d.member.name)}</strong> (${escapeHtml(d.member.email)}) and revoke their Partner Console access?
+          </p>
+          <div class="admin-head-actions" style="justify-content:flex-end;">
+            <button type="button" class="btn btn-outline btn-sm" data-close-dialog>Cancel</button>
+            <button type="button" class="btn btn-danger btn-sm" id="dialog-remove-team-confirm">Remove member</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  if (d.kind === "myAccount") {
+    return `
+      <div class="admin-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="admin-dialog-title">
+        <div class="admin-modal-card">
+          <div class="admin-modal-head">
+            <h3 id="admin-dialog-title">My account</h3>
+            <button type="button" class="admin-banner-close" data-close-dialog aria-label="Close">&times;</button>
+          </div>
+          <p class="meta-line" style="margin:0 0 0.9rem;">
+            <strong>${escapeHtml(state.currentMember?.name ?? "")}</strong> &middot; ${escapeHtml(state.user?.email ?? "")} &middot;
+            ${isOwner() ? "Owner" : "Member"}
+          </p>
+          <form id="dialog-change-password-form" class="admin-form">
+            <div class="form-field">
+              <label class="form-label" for="pw-current">Current password *</label>
+              <input id="pw-current" name="currentPassword" type="password" class="form-input" autocomplete="current-password" required />
+            </div>
+            <div class="form-field">
+              <label class="form-label" for="pw-new">New password (min 10 characters) *</label>
+              <input id="pw-new" name="newPassword" type="password" class="form-input" autocomplete="new-password" minlength="10" required />
+            </div>
+            <div class="form-field">
+              <label class="form-label" for="pw-confirm">Confirm new password *</label>
+              <input id="pw-confirm" name="confirmPassword" type="password" class="form-input" autocomplete="new-password" minlength="10" required />
+            </div>
+            <div class="admin-head-actions" style="justify-content:flex-end;margin-top:0.5rem;">
+              <button type="button" class="btn btn-outline btn-sm" data-close-dialog>Cancel</button>
+              <button type="submit" class="btn btn-primary btn-sm" id="dialog-change-pw-submit">Update password</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    `;
+  }
+
   return "";
 }
 
@@ -2795,9 +3467,14 @@ function renderShell(root: HTMLElement): void {
     { key: "placements", label: "Placements" },
     { key: "images", label: "Images" },
     { key: "content", label: "Site Content" },
+    ...(isOwner() ? [{ key: "team" as AdminTab, label: "Team" }] : []),
     { key: "activity", label: "Activity" },
-    { key: "export", label: "CSV Export" },
+    ...(isOwner() ? [{ key: "export" as AdminTab, label: "CSV Export" }] : []),
   ];
+
+  if (!isOwner() && (state.tab === "team" || state.tab === "export")) {
+    state.tab = "overview";
+  }
 
   let mainContent = "";
   if (state.tab === "overview") mainContent = renderOverviewTab();
@@ -2808,8 +3485,9 @@ function renderShell(root: HTMLElement): void {
   if (state.tab === "placements") mainContent = renderPlacementsTab();
   if (state.tab === "images") mainContent = renderImagesTab();
   if (state.tab === "content") mainContent = renderContentTab();
+  if (state.tab === "team" && isOwner()) mainContent = renderTeamTab();
   if (state.tab === "activity") mainContent = renderActivityTab();
-  if (state.tab === "export") mainContent = renderExportTab();
+  if (state.tab === "export" && isOwner()) mainContent = renderExportTab();
 
   root.innerHTML = `
     <div class="admin-layout">
@@ -2827,14 +3505,17 @@ function renderShell(root: HTMLElement): void {
               (t) => `
             <button type="button" class="admin-nav-btn${state.tab === t.key ? " is-active" : ""}" data-tab="${t.key}">
               <span>${t.label}</span>
-              ${t.badge && t.badge > 0 ? `<span class="admin-nav-badge">${t.badge}</span>` : ""}
+              ${t.badge && t.badge > 0 ? `<span class="admin-nav-badge" aria-label="${t.badge} unread">${t.badge}</span>` : ""}
             </button>`,
             )
             .join("")}
         </nav>
         <div class="admin-sidebar-footer">
+          <p class="meta-line admin-user-email" style="margin-bottom:0.2rem;"><strong>${escapeHtml(state.currentMember?.name ?? "")}</strong> (${isOwner() ? "Owner" : "Member"})</p>
           <p class="meta-line admin-user-email">${escapeHtml(state.user?.email ?? "")}</p>
-          <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
+          <div style="display:flex;gap:0.45rem;flex-wrap:wrap;">
+            <button type="button" class="btn btn-outline btn-xs" id="admin-my-account-btn">My account</button>
+            <button type="button" class="btn btn-outline btn-xs" id="admin-notif-toggle-btn">${state.notificationsEnabled ? "Alerts: On" : "Alerts: Off"}</button>
             <a href="/" class="btn btn-outline btn-xs">View Site</a>
             <button type="button" class="btn btn-outline btn-xs" id="admin-theme-toggle">Theme</button>
             <button type="button" class="btn btn-danger btn-xs" id="admin-signout-btn">Sign Out</button>
@@ -2899,6 +3580,34 @@ function bindEvents(root: HTMLElement): void {
   });
 
   qs("#admin-theme-toggle")?.addEventListener("click", () => toggleTheme());
+  qs("#admin-my-account-btn")?.addEventListener("click", () => {
+    state.dialog = { kind: "myAccount" };
+    renderShell(root);
+  });
+  qs("#admin-notif-toggle-btn")?.addEventListener("click", async () => {
+    if (state.notificationsEnabled) {
+      state.notificationsEnabled = false;
+      saveNotificationPref(false);
+      showBanner("success", "Browser alerts turned off.");
+      renderShell(root);
+      return;
+    }
+    if (typeof Notification === "undefined") {
+      showBanner("error", "This browser does not support notifications.");
+      return;
+    }
+    const perm = Notification.permission === "granted" ? "granted" : await Notification.requestPermission();
+    if (perm === "granted") {
+      state.notificationsEnabled = true;
+      saveNotificationPref(true);
+      showBanner("success", "Browser alerts enabled for new applications and messages.");
+    } else {
+      state.notificationsEnabled = false;
+      saveNotificationPref(false);
+      showBanner("error", "Notification permission was denied in your browser.");
+    }
+    renderShell(root);
+  });
   qs("#admin-signout-btn")?.addEventListener("click", async () => {
     if (auth) await signOut(auth);
     window.location.replace("/");
@@ -2914,10 +3623,157 @@ function bindEvents(root: HTMLElement): void {
     next?.setSelectionRange(state.jobSearch.length, state.jobSearch.length);
   });
 
+  const applyParsedJobToDraft = (rawText: string, preserveIdentity: boolean): void => {
+    const existingPool = state.editingJobId
+      ? state.jobs.filter((j) => j.id !== state.editingJobId)
+      : state.jobs;
+    const parsed = parseJobDescription(rawText, existingPool);
+    const prev = state.jobDraft ?? createBlankJob();
+    const lockedSlug = preserveIdentity && prev.slug ? prev.slug : parsed.slug;
+
+    state.jobPasteRaw = rawText;
+    state.jobFieldStatus = parsed.fieldStatus;
+    state.jobParseWarnings = [...parsed.warnings];
+    state.jobDetectedCount = parsed.detectedCount;
+    state.jobTotalTracked = parsed.totalTrackedFields;
+    state.jobInternalNotes = [state.jobInternalNotes.trim(), parsed.internalNotes]
+      .filter(Boolean)
+      .join("\n\n");
+
+    state.jobDraft = {
+      ...prev,
+      slug: lockedSlug,
+      title: parsed.title || prev.title,
+      company: parsed.companyName || prev.company,
+      companyName: parsed.companyName || prev.companyName,
+      companyOverview: parsed.companyOverview || prev.companyOverview,
+      industry: parsed.industry || prev.industry,
+      location: parsed.location || prev.location,
+      locationNote: parsed.locationNote,
+      region: parsed.region,
+      type: parsed.type,
+      employmentType: parsed.employmentType || prev.employmentType,
+      employmentNote: parsed.employmentNote,
+      workMode: parsed.workMode,
+      salaryMin: parsed.salaryMin || prev.salaryMin,
+      salaryMax: parsed.salaryMax || prev.salaryMax,
+      salaryCurrency: parsed.salaryCurrency || "USD",
+      salaryUnit: parsed.salaryUnit,
+      salaryNote: parsed.salaryNote,
+      salaryLabel: parsed.salaryDisplay || prev.salaryLabel,
+      salaryDisplay: parsed.salaryDisplay || prev.salaryDisplay,
+      applicationDeadline: parsed.applicationDeadline || prev.applicationDeadline,
+      imageKey: parsed.imageKey || prev.imageKey,
+      summary: parsed.roleOverview || prev.summary,
+      roleOverview: parsed.roleOverview || prev.roleOverview,
+      responsibilities: parsed.responsibilities.length > 0 ? parsed.responsibilities : prev.responsibilities,
+      requirements: parsed.requiredCombined.length > 0 ? parsed.requiredCombined : prev.requirements,
+      requiredQualifications:
+        parsed.requiredQualifications.length > 0
+          ? parsed.requiredQualifications
+          : parsed.requiredCombined.length > 0
+            ? parsed.requiredCombined
+            : prev.requiredQualifications,
+      requiredExperience:
+        parsed.requiredExperience.length > 0 ? parsed.requiredExperience : prev.requiredExperience,
+      preferredQualifications:
+        parsed.preferredQualifications.length > 0
+          ? parsed.preferredQualifications
+          : prev.preferredQualifications,
+      competenciesExpected:
+        parsed.competenciesExpected.length > 0
+          ? parsed.competenciesExpected
+          : prev.competenciesExpected,
+      additionalSections: parsed.additionalSections,
+    };
+    state.jobEditorMode = "form";
+    renderShell(root);
+  };
+
   root.querySelector("[data-create-job]")?.addEventListener("click", () => {
     state.editingJobId = null;
     state.jobDraft = createBlankJob();
+    state.jobEditorMode = "paste";
+    state.jobPasteRaw = "";
+    state.jobInternalNotes = "";
+    state.jobParseWarnings = [];
+    state.jobFieldStatus = {};
+    state.jobDetectedCount = null;
     renderShell(root);
+  });
+
+  root.querySelectorAll<HTMLButtonElement>("[data-job-editor-mode]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const mode = btn.dataset.jobEditorMode === "paste" ? "paste" : "form";
+      state.jobEditorMode = mode;
+      renderShell(root);
+    });
+  });
+
+  const pasteTa = qs<HTMLTextAreaElement>("#job-paste-textarea");
+  pasteTa?.addEventListener("input", () => {
+    state.jobPasteRaw = pasteTa.value;
+  });
+
+  root.querySelector("[data-paste-clear]")?.addEventListener("click", () => {
+    state.jobPasteRaw = "";
+    renderShell(root);
+  });
+
+  root.querySelector("[data-paste-autofill]")?.addEventListener("click", () => {
+    const text = (qs<HTMLTextAreaElement>("#job-paste-textarea")?.value ?? state.jobPasteRaw).trim();
+    if (!text) {
+      showBanner("error", "Paste a job description first.");
+      return;
+    }
+    applyParsedJobToDraft(text, Boolean(state.editingJobId));
+  });
+
+  root.querySelector("[data-rerun-autofill]")?.addEventListener("click", () => {
+    if (!state.jobPasteRaw.trim()) return;
+    applyParsedJobToDraft(state.jobPasteRaw, Boolean(state.editingJobId));
+  });
+
+  root.querySelectorAll<HTMLButtonElement>("[data-restore-removed]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const idx = Number(btn.dataset.restoreRemoved ?? -1);
+      const removedList = state.jobParseWarnings.filter(
+        (w) => w.code === "candidate_sentence_removed" && w.removedText,
+      );
+      const target = removedList[idx];
+      if (!target || !target.removedText || !state.jobDraft) return;
+      const mergedOverview = [state.jobDraft.roleOverview || state.jobDraft.summary, target.removedText]
+        .filter(Boolean)
+        .join("\n\n");
+      state.jobDraft = { ...state.jobDraft, roleOverview: mergedOverview, summary: mergedOverview };
+      state.jobParseWarnings = state.jobParseWarnings.filter((w) => w !== target);
+      renderShell(root);
+    });
+  });
+
+  root.querySelectorAll<HTMLButtonElement>("[data-dismiss-warning]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const idx = Number(btn.dataset.dismissWarning ?? -1);
+      const removedList = state.jobParseWarnings.filter(
+        (w) => w.code === "candidate_sentence_removed" && w.removedText,
+      );
+      const target = removedList[idx];
+      if (!target) return;
+      state.jobParseWarnings = state.jobParseWarnings.filter((w) => w !== target);
+      renderShell(root);
+    });
+  });
+
+  root.querySelector<HTMLButtonElement>("[data-backfill-slugs]")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget as HTMLButtonElement;
+    btn.disabled = true;
+    try {
+      const count = await backfillJobSlugsInFirestore();
+      showBanner("success", `Backfilled slugs for ${count} job${count === 1 ? "" : "s"}.`);
+    } catch (err) {
+      showBanner("error", getReadableFirebaseError(err));
+      btn.disabled = false;
+    }
   });
 
   root.querySelector<HTMLButtonElement>("[data-seed-extra-jobs]")?.addEventListener("click", async (e) => {
@@ -2947,6 +3803,11 @@ function bindEvents(root: HTMLElement): void {
     btn.addEventListener("click", () => {
       state.editingJobId = null;
       state.jobDraft = null;
+      state.jobPasteRaw = "";
+      state.jobInternalNotes = "";
+      state.jobParseWarnings = [];
+      state.jobFieldStatus = {};
+      state.jobDetectedCount = null;
       renderShell(root);
     });
   });
@@ -2957,7 +3818,21 @@ function bindEvents(root: HTMLElement): void {
       if (!target) return;
       state.editingJobId = target.id;
       state.jobDraft = { ...target };
+      state.jobEditorMode = "form";
+      state.jobPasteRaw = "";
+      state.jobInternalNotes = "";
+      state.jobParseWarnings = [];
+      state.jobFieldStatus = {};
+      state.jobDetectedCount = null;
       renderShell(root);
+      void getJobPrivateDoc(target.id).then((priv) => {
+        if (priv && state.editingJobId === target.id) {
+          state.jobInternalNotes = priv.internalNotes;
+          state.jobPasteRaw = priv.descriptionRaw;
+          state.jobParseWarnings = [...priv.parseWarnings];
+          renderShell(root);
+        }
+      });
     });
   });
 
@@ -2966,12 +3841,19 @@ function bindEvents(root: HTMLElement): void {
       const target = state.jobs.find((j) => j.id === btn.dataset.dupJob);
       if (!target) return;
       state.editingJobId = null;
+      state.jobEditorMode = "form";
+      state.jobPasteRaw = "";
+      state.jobInternalNotes = "";
+      state.jobParseWarnings = [];
+      state.jobFieldStatus = {};
+      state.jobDetectedCount = null;
       state.jobDraft = {
         ...target,
         id: "",
+        slug: "",
         title: `${target.title} (Copy)`,
         postedDate: new Date().toISOString().slice(0, 10),
-        status: "open",
+        status: "draft",
       };
       renderShell(root);
     });
@@ -3023,6 +3905,7 @@ function bindEvents(root: HTMLElement): void {
       if (selectedJobs.length === 0) return;
 
       if (action === "delete") {
+        if (!isOwner()) return;
         state.dialog = { kind: "bulkDeleteJobs", jobs: selectedJobs };
         renderShell(root);
         return;
@@ -3165,6 +4048,7 @@ function bindEvents(root: HTMLElement): void {
 
   root.querySelectorAll<HTMLButtonElement>("[data-del-job]").forEach((btn) => {
     btn.addEventListener("click", () => {
+      if (!isOwner()) return;
       const target = state.jobs.find((j) => j.id === btn.dataset.delJob);
       if (!target) return;
       state.dialog = { kind: "deleteJob", job: target };
@@ -3177,6 +4061,138 @@ function bindEvents(root: HTMLElement): void {
     renderShell(root);
   });
 
+  // Job editor device-only cover image & company logo uploads
+  const handleJobAssetUpload = async (
+    file: File | undefined,
+    kind: "jobImage" | "companyLogo",
+  ): Promise<void> => {
+    if (!file || !state.jobDraft) return;
+    if (kind === "jobImage") {
+      state.jobImageError = "";
+      state.jobImageProgress = 0;
+    } else {
+      state.companyLogoError = "";
+      state.companyLogoProgress = 0;
+    }
+    const check = await validateImageFileBytes(file);
+    if (!check.valid) {
+      if (kind === "jobImage") {
+        state.jobImageProgress = null;
+        state.jobImageError = check.error || "Upload a JPG, PNG, or WebP image up to 5 MB.";
+      } else {
+        state.companyLogoProgress = null;
+        state.companyLogoError = check.error || "Upload a JPG, PNG, or WebP image up to 5 MB.";
+      }
+      renderShell(root);
+      return;
+    }
+    renderShell(root);
+    try {
+      const prepared = await prepareImageForUpload(file, { maxLongSide: 2000, quality: 0.8 });
+      const uploadFn = kind === "jobImage" ? uploadJobImageFile : uploadCompanyLogoFile;
+      const uploaded = await uploadFn(
+        prepared.blob,
+        prepared.fileName,
+        (pct) => {
+          if (kind === "jobImage") state.jobImageProgress = pct;
+          else state.companyLogoProgress = pct;
+          const wrap = root.querySelector<HTMLElement>(
+            kind === "jobImage"
+              ? "[data-job-img-dropzone] .admin-upload-bar-wrap"
+              : "[data-company-logo-dropzone] .admin-upload-bar-wrap",
+          );
+          const bar = wrap?.querySelector<HTMLElement>(".admin-upload-bar");
+          const label = wrap?.querySelector<HTMLElement>("span");
+          if (bar) bar.style.width = `${pct}%`;
+          if (label) label.textContent = `Uploading… ${pct}%`;
+        },
+        (task) => {
+          if (kind === "jobImage") jobImageTask = task;
+          else companyLogoTask = task;
+        },
+      );
+      URL.revokeObjectURL(prepared.previewUrl);
+      if (state.jobDraft) {
+        state.jobDraft =
+          kind === "jobImage"
+            ? { ...state.jobDraft, jobImageUrl: uploaded.url, jobImageStoragePath: uploaded.path }
+            : { ...state.jobDraft, companyLogoUrl: uploaded.url, companyLogoStoragePath: uploaded.path };
+      }
+      if (kind === "jobImage") {
+        jobImageTask = null;
+        state.jobImageProgress = null;
+      } else {
+        companyLogoTask = null;
+        state.companyLogoProgress = null;
+      }
+      renderShell(root);
+    } catch (err) {
+      const code = (err as { code?: string } | null)?.code ?? "";
+      const cancelled = code === "storage/canceled";
+      if (kind === "jobImage") {
+        jobImageTask = null;
+        state.jobImageProgress = null;
+        state.jobImageError = cancelled ? "Upload cancelled." : getReadableFirebaseError(err);
+      } else {
+        companyLogoTask = null;
+        state.companyLogoProgress = null;
+        state.companyLogoError = cancelled ? "Upload cancelled." : getReadableFirebaseError(err);
+      }
+      renderShell(root);
+    }
+  };
+
+  qs<HTMLInputElement>("#job-f-imgfile")?.addEventListener("change", (e) => {
+    void handleJobAssetUpload((e.currentTarget as HTMLInputElement).files?.[0], "jobImage");
+  });
+  qs<HTMLInputElement>("#job-f-logofile")?.addEventListener("change", (e) => {
+    void handleJobAssetUpload((e.currentTarget as HTMLInputElement).files?.[0], "companyLogo");
+  });
+  root.querySelector("[data-cancel-job-img-upload]")?.addEventListener("click", () => {
+    jobImageTask?.cancel();
+    jobImageTask = null;
+    state.jobImageProgress = null;
+    renderShell(root);
+  });
+  root.querySelector("[data-cancel-logo-upload]")?.addEventListener("click", () => {
+    companyLogoTask?.cancel();
+    companyLogoTask = null;
+    state.companyLogoProgress = null;
+    renderShell(root);
+  });
+  root.querySelector("[data-remove-job-image]")?.addEventListener("click", () => {
+    if (state.jobDraft) {
+      state.jobDraft = { ...state.jobDraft, jobImageUrl: "", jobImageStoragePath: "" };
+      state.jobImageError = "";
+      renderShell(root);
+    }
+  });
+  root.querySelector("[data-remove-company-logo]")?.addEventListener("click", () => {
+    if (state.jobDraft) {
+      state.jobDraft = { ...state.jobDraft, companyLogoUrl: "", companyLogoStoragePath: "" };
+      state.companyLogoError = "";
+      renderShell(root);
+    }
+  });
+  const bindDropzone = (selector: string, kind: "jobImage" | "companyLogo"): void => {
+    const dz = root.querySelector<HTMLElement>(selector);
+    if (!dz) return;
+    dz.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      dz.style.borderColor = "var(--accent)";
+    });
+    dz.addEventListener("dragleave", () => {
+      dz.style.borderColor = "var(--border-strong, var(--border))";
+    });
+    dz.addEventListener("drop", (e) => {
+      e.preventDefault();
+      dz.style.borderColor = "var(--border-strong, var(--border))";
+      void handleJobAssetUpload(e.dataTransfer?.files?.[0], kind);
+    });
+  };
+  bindDropzone("[data-job-img-dropzone]", "jobImage");
+  bindDropzone("[data-company-logo-dropzone]", "companyLogo");
+
   const jobForm = qs<HTMLFormElement>("#admin-job-form");
   if (jobForm && state.jobDraft) {
     const readJobForm = (): Job => {
@@ -3184,34 +4200,58 @@ function bindEvents(root: HTMLElement): void {
       const salaryMin = Number(fd.get("salaryMin") ?? 0) || 0;
       const salaryMax = Number(fd.get("salaryMax") ?? salaryMin) || salaryMin;
       const salaryUnit: "year" | "hour" = fd.get("salaryUnit") === "hour" ? "hour" : "year";
+      const salaryCurrency = String(fd.get("salaryCurrency") ?? state.jobDraft?.salaryCurrency ?? "USD").trim() || "USD";
       const companyName = String(fd.get("companyName") ?? "").trim();
+      const title = String(fd.get("title") ?? "").trim();
       const roleOverview = String(fd.get("roleOverview") ?? "").trim();
       const rawLabel = String(fd.get("salaryLabel") ?? "").trim();
       const reqQual = splitLines(String(fd.get("requiredQualifications") ?? ""));
+      const reqExp = splitLines(String(fd.get("requiredExperience") ?? ""));
       const rawStatus = String(fd.get("status") ?? "open") as JobStatus;
       const status: JobStatus =
-        rawStatus === "filled" || rawStatus === "on_hold" || rawStatus === "closed"
+        rawStatus === "draft" || rawStatus === "filled" || rawStatus === "on_hold" || rawStatus === "closed"
           ? rawStatus
           : "open";
+      const salaryLabel = computeSalaryLabel(salaryMin, salaryMax, salaryUnit, rawLabel);
+      const existingSlug = state.editingJobId
+        ? state.jobDraft?.slug || ""
+        : state.jobDraft?.slug || "";
+      const slug =
+        existingSlug ||
+        (title
+          ? generateJobSlug(
+              title,
+              companyName,
+              state.jobs
+                .filter((x) => x.id !== state.editingJobId)
+                .map((x) => getJobSlug(x)),
+            )
+          : "");
+      state.jobInternalNotes = String(fd.get("internalNotes") ?? state.jobInternalNotes);
       return {
         id: state.editingJobId ?? "",
-        title: String(fd.get("title") ?? "").trim(),
+        slug,
+        title,
         company: companyName,
         companyName,
         companyOverview: String(fd.get("companyOverview") ?? "").trim(),
-        companyLogoUrl: String(fd.get("companyLogoUrl") ?? "").trim(),
+        companyLogoUrl: state.jobDraft?.companyLogoUrl ?? "",
+        companyLogoStoragePath: state.jobDraft?.companyLogoStoragePath ?? "",
         industry: (String(fd.get("industry") ?? "Financial Services") as JobIndustry),
         location: String(fd.get("location") ?? "").trim(),
+        locationNote: String(fd.get("locationNote") ?? "").trim(),
         region: fd.get("region") === "International" ? "International" : ("US" as JobRegion),
         type: (String(fd.get("type") ?? "Executive Search") as JobType),
         employmentType: String(fd.get("employmentType") ?? "Full-time").trim(),
+        employmentNote: String(fd.get("employmentNote") ?? "").trim(),
         workMode: (String(fd.get("workMode") ?? "Remote") as Job["workMode"]),
         salaryMin,
         salaryMax,
-        salaryCurrency: state.jobDraft?.salaryCurrency || "USD",
+        salaryCurrency,
         salaryUnit,
         salaryNote: String(fd.get("salaryNote") ?? "").trim(),
-        salaryLabel: computeSalaryLabel(salaryMin, salaryMax, salaryUnit, rawLabel),
+        salaryLabel,
+        salaryDisplay: salaryLabel,
         postedDate: String(fd.get("postedDate") ?? new Date().toISOString().slice(0, 10)),
         applicationDeadline: String(fd.get("applicationDeadline") ?? "").trim(),
         urgency: (String(fd.get("urgency") ?? "Standard") as JobUrgency),
@@ -3223,15 +4263,17 @@ function bindEvents(root: HTMLElement): void {
         archivedAt: state.jobDraft?.archivedAt ?? null,
         featured: jobForm.querySelector<HTMLInputElement>('input[name="featured"]')?.checked ?? false,
         imageKey: String(fd.get("imageKey") ?? "boardroom"),
-        jobImageUrl: String(fd.get("jobImageUrl") ?? "").trim(),
+        jobImageUrl: state.jobDraft?.jobImageUrl ?? "",
+        jobImageStoragePath: state.jobDraft?.jobImageStoragePath ?? "",
         summary: roleOverview,
         roleOverview,
         responsibilities: splitLines(String(fd.get("responsibilities") ?? "")),
-        requirements: reqQual,
+        requirements: reqQual.length > 0 ? reqQual : reqExp,
         requiredQualifications: reqQual,
-        requiredExperience: splitLines(String(fd.get("requiredExperience") ?? "")),
+        requiredExperience: reqExp,
         preferredQualifications: splitLines(String(fd.get("preferredQualifications") ?? "")),
         competenciesExpected: splitLines(String(fd.get("competenciesExpected") ?? "")),
+        additionalSections: parseAdditionalSectionsText(String(fd.get("additionalSectionsText") ?? "")),
         sample: state.jobDraft?.sample ?? false,
         createdAt: state.jobDraft?.createdAt,
       };
@@ -3245,33 +4287,92 @@ function bindEvents(root: HTMLElement): void {
       }
     });
 
-    jobForm.addEventListener("submit", async (event) => {
-      event.preventDefault();
+    const persistJob = async (forcedStatus?: JobStatus): Promise<void> => {
       const saveBtn = qs<HTMLButtonElement>("#admin-job-save-btn");
-      const job = readJobForm();
-      if (!job.title || !job.companyName || !job.location) {
-        showBanner("error", "Title, company name, and location are required.");
+      const draftBtn = qs<HTMLButtonElement>("[data-save-job-draft]");
+      const baseJob = readJobForm();
+      const targetStatus: JobStatus = forcedStatus ?? getJobStatusValue(baseJob);
+      const job: Job = { ...baseJob, status: targetStatus };
+
+      if (targetStatus === "open") {
+        const missing: string[] = [];
+        if (!job.title) missing.push("title");
+        if (!job.companyName) missing.push("company name");
+        if (!job.location) missing.push("location");
+        if (!job.employmentType) missing.push("employment type");
+        if (!job.roleOverview) missing.push("role overview");
+        if (job.responsibilities.length < 1) missing.push("at least 1 responsibility");
+        if (
+          (job.requiredQualifications?.length ?? 0) < 1 &&
+          (job.requiredExperience?.length ?? 0) < 1 &&
+          job.requirements.length < 1
+        ) {
+          missing.push("at least 1 requirement or qualification");
+        }
+        if (missing.length > 0) {
+          showBanner("error", `Before publishing, please add: ${missing.join(", ")}.`);
+          return;
+        }
+      } else if (!job.title || !job.companyName) {
+        showBanner("error", "Title and company name are required even for a draft.");
         return;
       }
+
       if (saveBtn) saveBtn.disabled = true;
+      if (draftBtn) draftBtn.disabled = true;
       try {
         const { id: _id, ...payload } = job;
         const savedId = await saveJobDoc(payload, state.editingJobId ?? undefined);
+        // Store admin-only notes, raw pasted text, and warnings separately in /jobsPrivate/{jobId}
+        if (state.jobInternalNotes.trim() || state.jobPasteRaw.trim() || state.jobParseWarnings.length > 0) {
+          await saveJobPrivateDoc(savedId, {
+            internalNotes: state.jobInternalNotes,
+            descriptionRaw: state.jobPasteRaw,
+            parseWarnings: state.jobParseWarnings,
+          });
+        }
         audit(
-          state.editingJobId ? "Updated job" : "Created job",
+          state.editingJobId ? "Updated job" : targetStatus === "draft" ? "Saved job draft" : "Published job",
           "job",
           savedId,
           job.title,
-          `Status: ${formatStatusLabel(getJobStatusValue(job))}`,
+          `Status: ${formatStatusLabel(targetStatus)}`,
         );
-        showBanner("success", state.editingJobId ? "Job updated." : "Job published.");
+        showBanner(
+          "success",
+          targetStatus === "draft"
+            ? "Job saved as draft (hidden from public site)."
+            : state.editingJobId
+              ? "Job updated."
+              : `Job published at /jobs/${getJobSlug(job)}.`,
+        );
         state.jobDraft = null;
         state.editingJobId = null;
+        state.jobPasteRaw = "";
+        state.jobInternalNotes = "";
+        state.jobParseWarnings = [];
+        state.jobFieldStatus = {};
+        state.jobDetectedCount = null;
         renderShell(root);
       } catch (err) {
         showBanner("error", getReadableFirebaseError(err));
         if (saveBtn) saveBtn.disabled = false;
+        if (draftBtn) draftBtn.disabled = false;
       }
+    };
+
+    root.querySelector("[data-save-job-draft]")?.addEventListener("click", () => {
+      void persistJob("draft");
+    });
+
+    jobForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const rawStatus = (new FormData(jobForm).get("status") as JobStatus) || "open";
+      const target: JobStatus =
+        state.editingJobId && (rawStatus === "filled" || rawStatus === "on_hold" || rawStatus === "closed" || rawStatus === "draft")
+          ? rawStatus
+          : "open";
+      void persistJob(target);
     });
   }
 
@@ -3395,7 +4496,7 @@ function bindEvents(root: HTMLElement): void {
   });
 
   qs("#dialog-del-img-confirm")?.addEventListener("click", async () => {
-    if (state.dialog?.kind !== "deleteImage") return;
+    if (!isOwner() || state.dialog?.kind !== "deleteImage") return;
     const img = state.dialog.image;
     state.dialog = null;
     try {
@@ -3411,7 +4512,7 @@ function bindEvents(root: HTMLElement): void {
   });
 
   qs("#dialog-bulk-del-img-confirm")?.addEventListener("click", async () => {
-    if (state.dialog?.kind !== "bulkDeleteImages") return;
+    if (!isOwner() || state.dialog?.kind !== "bulkDeleteImages") return;
     const imgs = state.dialog.images;
     state.dialog = null;
     try {
@@ -3426,11 +4527,146 @@ function bindEvents(root: HTMLElement): void {
     }
   });
 
+  qs("#dialog-replace-cancel")?.addEventListener("click", () => {
+    replaceImageTask?.cancel();
+    replaceImageTask = null;
+    state.replaceImageProgress = null;
+    renderShell(root);
+  });
+
+  qs<HTMLFormElement>("#dialog-replace-image-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (state.dialog?.kind !== "replaceImage") return;
+    const img = state.dialog.image;
+    const file = qs<HTMLInputElement>("#replace-img-file")?.files?.[0];
+    if (!file) {
+      state.replaceImageError = "Choose an image file first.";
+      renderShell(root);
+      return;
+    }
+    const check = await validateImageFileBytes(file);
+    if (!check.valid) {
+      state.replaceImageError = check.error || "Upload a JPG, PNG, or WebP image up to 5 MB.";
+      renderShell(root);
+      return;
+    }
+    state.replaceImageError = "";
+    state.replaceImageProgress = 0;
+    const submitBtn = qs<HTMLButtonElement>("#dialog-replace-submit");
+    if (submitBtn) submitBtn.disabled = true;
+    try {
+      const prepared = await prepareImageForUpload(file, { maxLongSide: 2000, quality: 0.8 });
+      const uploaded = await uploadSiteImageFile(
+        prepared.blob,
+        prepared.fileName,
+        (pct) => {
+          state.replaceImageProgress = pct;
+          const bar = qs<HTMLElement>("#dialog-replace-image-form .admin-upload-bar");
+          const lbl = qs<HTMLElement>("#dialog-replace-image-form .admin-upload-bar-wrap span");
+          if (bar) bar.style.width = `${pct}%`;
+          if (lbl) lbl.textContent = `Uploading… ${pct}%`;
+        },
+        (task) => {
+          replaceImageTask = task;
+        },
+      );
+      URL.revokeObjectURL(prepared.previewUrl);
+      await replaceSiteImageWithUploadDoc(img, { url: uploaded.url, storagePath: uploaded.path });
+      audit("Replaced image with upload", "siteImage", img.id, img.altText);
+      replaceImageTask = null;
+      state.replaceImageProgress = null;
+      state.dialog = null;
+      showBanner("success", "Image replaced with device upload.");
+      renderShell(root);
+    } catch (err) {
+      replaceImageTask = null;
+      state.replaceImageProgress = null;
+      state.replaceImageError = getReadableFirebaseError(err);
+      renderShell(root);
+    }
+  });
+
+  qs<HTMLFormElement>("#dialog-add-team-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!isOwner()) return;
+    const fd = new FormData(e.currentTarget as HTMLFormElement);
+    const name = String(fd.get("name") ?? "").trim();
+    const email = String(fd.get("email") ?? "").trim().toLowerCase();
+    const role: AdminRole = fd.get("role") === "owner" ? "owner" : "member";
+    if (!name || !email) {
+      showBanner("error", "Name and email are required.");
+      return;
+    }
+    const submitBtn = qs<HTMLButtonElement>("#dialog-add-team-submit");
+    if (submitBtn) submitBtn.disabled = true;
+    const tempPassword = generateTempPassword(16);
+    try {
+      const created = await createTeamMemberFn({ name, email, role, temporaryPassword: tempPassword });
+      audit("Added team member", "team", created.uid, name, `${email} (${role})`);
+      state.dialog = { kind: "tempPasswordOnce", name, email, role, tempPassword };
+      renderShell(root);
+    } catch (err) {
+      showBanner("error", getReadableFirebaseError(err));
+      if (submitBtn) submitBtn.disabled = false;
+    }
+  });
+
+  qs("#copy-temp-password-btn")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget as HTMLButtonElement;
+    const val = qs("#temp-password-value")?.textContent ?? "";
+    if (!val) return;
+    const ok = await copyTextFallback(val);
+    btn.textContent = ok ? "Copied" : "Copy failed";
+    window.setTimeout(() => {
+      btn.textContent = "Copy";
+    }, 2000);
+  });
+
+  qs("#dialog-remove-team-confirm")?.addEventListener("click", async () => {
+    if (!isOwner() || state.dialog?.kind !== "removeTeamMember") return;
+    const member = state.dialog.member;
+    state.dialog = null;
+    try {
+      await removeTeamMemberFn(member.id);
+      audit("Removed team member", "team", member.id, member.name, member.email);
+      showBanner("success", `Removed ${member.name}.`);
+      renderShell(root);
+    } catch (err) {
+      showBanner("error", getReadableFirebaseError(err));
+      renderShell(root);
+    }
+  });
+
+  qs<HTMLFormElement>("#dialog-change-password-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.currentTarget as HTMLFormElement);
+    const currentPassword = String(fd.get("currentPassword") ?? "");
+    const newPassword = String(fd.get("newPassword") ?? "");
+    const confirmPassword = String(fd.get("confirmPassword") ?? "");
+    if (newPassword !== confirmPassword) {
+      showBanner("error", "New passwords do not match.");
+      return;
+    }
+    const btn = qs<HTMLButtonElement>("#dialog-change-pw-submit");
+    if (btn) btn.disabled = true;
+    try {
+      await changeOwnPassword(currentPassword, newPassword);
+      audit("Changed own password", "team", state.user?.uid ?? "", state.currentMember?.name ?? "");
+      state.dialog = null;
+      showBanner("success", "Password updated successfully.");
+      renderShell(root);
+    } catch (err) {
+      showBanner("error", getReadableFirebaseError(err));
+      if (btn) btn.disabled = false;
+    }
+  });
+
   root.querySelectorAll<HTMLButtonElement>("[data-pick-job-image]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const url = btn.dataset.pickJobImage ?? "";
+      const storagePath = btn.dataset.pickJobImagePath ?? "";
       if (state.jobDraft && url) {
-        state.jobDraft = { ...state.jobDraft, jobImageUrl: url };
+        state.jobDraft = { ...state.jobDraft, jobImageUrl: url, jobImageStoragePath: storagePath };
       }
       state.dialog = null;
       renderShell(root);
@@ -3504,16 +4740,45 @@ function bindEvents(root: HTMLElement): void {
     }
   });
 
-  // Website Images Manager events
-  root.querySelectorAll<HTMLButtonElement>("[data-img-add-mode]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const mode = btn.dataset.imgAddMode;
-      if (mode === "link" || mode === "upload" || mode === "bulk") {
-        state.imageAddMode = mode;
-        renderShell(root);
+  // Website Images Manager (device-only multi-file upload queue)
+  const queueImageFiles = async (fileList: FileList | null | undefined): Promise<void> => {
+    if (!fileList || fileList.length === 0) return;
+    const files = Array.from(fileList);
+    for (const file of files) {
+      const check = await validateImageFileBytes(file);
+      if (!check.valid) {
+        showBanner("error", `${file.name}: ${check.error || "Invalid image file."}`);
+        continue;
       }
-    });
-  });
+      try {
+        const prepared = await prepareImageForUpload(file, { maxLongSide: 2000, quality: 0.8 });
+        const defaultAlt = file.name
+          .replace(/\.[^.]+$/, "")
+          .replace(/[-_]+/g, " ")
+          .replace(/\s+/g, " ")
+          .trim()
+          .slice(0, 120);
+        state.imageQueue.push({
+          id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          fileName: prepared.fileName,
+          sizeBytes: prepared.blob.size,
+          blob: prepared.blob,
+          previewUrl: prepared.previewUrl,
+          altText: defaultAlt,
+          category: (state.imageFilterCategory as SiteImageCategory) || "gallery",
+          placement: "",
+          active: true,
+          progress: 0,
+          status: "ready",
+          error: "",
+          task: null,
+        });
+      } catch (err) {
+        showBanner("error", `${file.name}: ${getReadableFirebaseError(err)}`);
+      }
+    }
+    renderShell(root);
+  };
 
   const imgSearch = qs<HTMLInputElement>("#admin-img-search");
   imgSearch?.addEventListener("input", () => {
@@ -3530,149 +4795,209 @@ function bindEvents(root: HTMLElement): void {
     renderShell(root);
   });
 
-  qs("#img-preview-btn")?.addEventListener("click", async () => {
-    const urlInput = qs<HTMLInputElement>("#img-link-url");
-    const url = (urlInput?.value ?? "").trim();
-    if (!url) return;
-    state.imagePreviewUrl = url;
-    state.imagePreviewStatus = "checking";
+  qs<HTMLInputElement>("#img-multi-file-input")?.addEventListener("change", (e) => {
+    const input = e.currentTarget as HTMLInputElement;
+    void queueImageFiles(input.files);
+    input.value = "";
+  });
+
+  const imgDropzone = qs<HTMLElement>("#admin-img-dropzone");
+  if (imgDropzone) {
+    imgDropzone.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      imgDropzone.style.borderColor = "var(--accent)";
+    });
+    imgDropzone.addEventListener("dragleave", () => {
+      imgDropzone.style.borderColor = "var(--border-strong, var(--border))";
+    });
+    imgDropzone.addEventListener("drop", (e) => {
+      e.preventDefault();
+      imgDropzone.style.borderColor = "var(--border-strong, var(--border))";
+      void queueImageFiles(e.dataTransfer?.files);
+    });
+  }
+
+  root.querySelectorAll<HTMLInputElement>("[data-queue-alt]").forEach((input) => {
+    input.addEventListener("input", () => {
+      const q = state.imageQueue.find((i) => i.id === input.dataset.queueAlt);
+      if (q) q.altText = input.value;
+    });
+  });
+  root.querySelectorAll<HTMLSelectElement>("[data-queue-cat]").forEach((sel) => {
+    sel.addEventListener("change", () => {
+      const q = state.imageQueue.find((i) => i.id === sel.dataset.queueCat);
+      if (q) q.category = sel.value as SiteImageCategory;
+    });
+  });
+  root.querySelectorAll<HTMLSelectElement>("[data-queue-place]").forEach((sel) => {
+    sel.addEventListener("change", () => {
+      const q = state.imageQueue.find((i) => i.id === sel.dataset.queuePlace);
+      if (q) q.placement = sel.value;
+    });
+  });
+  root.querySelectorAll<HTMLInputElement>("[data-queue-active]").forEach((cb) => {
+    cb.addEventListener("change", () => {
+      const q = state.imageQueue.find((i) => i.id === cb.dataset.queueActive);
+      if (q) q.active = cb.checked;
+    });
+  });
+  root.querySelectorAll<HTMLButtonElement>("[data-queue-cancel]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const q = state.imageQueue.find((i) => i.id === btn.dataset.queueCancel);
+      if (!q) return;
+      q.task?.cancel();
+      q.task = null;
+      q.status = "cancelled";
+      renderShell(root);
+    });
+  });
+  root.querySelectorAll<HTMLButtonElement>("[data-queue-remove]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = btn.dataset.queueRemove;
+      const q = state.imageQueue.find((i) => i.id === id);
+      if (q) URL.revokeObjectURL(q.previewUrl);
+      state.imageQueue = state.imageQueue.filter((i) => i.id !== id);
+      renderShell(root);
+    });
+  });
+
+  qs("#img-queue-upload-all")?.addEventListener("click", async () => {
+    const pending = state.imageQueue.filter((q) => q.status === "ready" || q.status === "error");
+    if (pending.length === 0) return;
+    for (const item of pending) {
+      if (!item.altText.trim()) {
+        item.status = "error";
+        item.error = "Alt text is required before uploading.";
+        renderShell(root);
+        continue;
+      }
+      item.status = "uploading";
+      item.progress = 0;
+      item.error = "";
+      renderShell(root);
+      try {
+        const uploaded = await uploadSiteImageFile(
+          item.blob,
+          item.fileName,
+          (pct) => {
+            item.progress = pct;
+            const card = root.querySelector<HTMLElement>(`[data-queue-id="${item.id}"]`);
+            const bar = card?.querySelector<HTMLElement>(".admin-upload-bar");
+            const label = card?.querySelector<HTMLElement>(".admin-upload-bar-wrap span");
+            if (bar) bar.style.width = `${pct}%`;
+            if (label) label.textContent = `Uploading… ${pct}%`;
+          },
+          (task) => {
+            item.task = task;
+          },
+        );
+        const docId = await addSiteImageDoc({
+          url: uploaded.url,
+          category: item.category,
+          altText: item.altText.trim(),
+          placement: item.placement,
+          active: item.active,
+          sortOrder: state.siteImages.length,
+          storagePath: uploaded.path,
+        });
+        audit("Uploaded image", "siteImage", docId, item.altText.trim(), `Category: ${item.category}`);
+        item.task = null;
+        item.status = "done";
+        item.progress = 100;
+        URL.revokeObjectURL(item.previewUrl);
+      } catch (err) {
+        item.task = null;
+        const code = (err as { code?: string } | null)?.code ?? "";
+        item.status = code === "storage/canceled" ? "cancelled" : "error";
+        item.error = code === "storage/canceled" ? "Upload cancelled." : getReadableFirebaseError(err);
+      }
+      renderShell(root);
+    }
+    state.imageQueue = state.imageQueue.filter((q) => q.status !== "done");
+    if (state.imageQueue.length === 0) {
+      showBanner("success", "All images uploaded and saved.");
+    }
     renderShell(root);
-    const ok = await checkImageLoads(url);
-    state.imagePreviewStatus = ok ? "ok" : "error";
+  });
+
+  root.querySelectorAll<HTMLButtonElement>("[data-replace-img]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const img = state.siteImages.find((i) => i.id === btn.dataset.replaceImg);
+      if (!img) return;
+      state.replaceImageError = "";
+      state.replaceImageProgress = null;
+      state.dialog = { kind: "replaceImage", image: img };
+      renderShell(root);
+    });
+  });
+
+  // Team management events (owner only)
+  qs("#team-add-member-btn")?.addEventListener("click", () => {
+    if (!isOwner()) return;
+    state.dialog = { kind: "addTeamMember" };
     renderShell(root);
   });
-
-  qs<HTMLFormElement>("#admin-image-link-form")?.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const form = e.currentTarget as HTMLFormElement;
-    const fd = new FormData(form);
-    const url = String(fd.get("url") ?? "").trim();
-    const altText = String(fd.get("altText") ?? "").trim();
-    const category = String(fd.get("category") ?? "gallery") as SiteImageCategory;
-    const placement = String(fd.get("placement") ?? "").trim();
-    const active = form.querySelector<HTMLInputElement>('input[name="active"]')?.checked ?? true;
-    const btn = qs<HTMLButtonElement>("#img-link-save-btn");
-
-    if (!altText) {
-      showBanner("error", "Alt text is required.");
-      return;
-    }
-    if (btn) btn.disabled = true;
-    const loaded = await checkImageLoads(url);
-    if (!loaded) {
-      state.imagePreviewUrl = url;
-      state.imagePreviewStatus = "error";
-      showBanner("error", "Could not load that image URL. Please verify the URL loads before saving.");
-      if (btn) btn.disabled = false;
-      renderShell(root);
-      return;
-    }
-    try {
-      const id = await addSiteImageDoc({
-        url,
-        source: "link",
-        category,
-        altText,
-        placement,
-        active,
-        sortOrder: state.siteImages.length,
-      });
-      audit("Added image (URL)", "siteImage", id, altText, `Category: ${category}`);
-      state.imagePreviewUrl = "";
-      state.imagePreviewStatus = "idle";
-      showBanner("success", "Image added and live.");
-      renderShell(root);
-    } catch (err) {
-      showBanner("error", getReadableFirebaseError(err));
-      if (btn) btn.disabled = false;
-    }
+  root.querySelectorAll<HTMLButtonElement>("[data-team-role]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (!isOwner()) return;
+      const uid = btn.dataset.teamRole;
+      const role: AdminRole = btn.dataset.targetRole === "owner" ? "owner" : "member";
+      if (!uid) return;
+      btn.disabled = true;
+      try {
+        await setTeamMemberRoleFn(uid, role);
+        const m = state.admins.find((a) => a.id === uid);
+        audit("Changed team role", "team", uid, m?.name ?? uid, `Role: ${role}`);
+        showBanner("success", `Updated role to ${role === "owner" ? "Owner" : "Member"}.`);
+      } catch (err) {
+        showBanner("error", getReadableFirebaseError(err));
+        btn.disabled = false;
+      }
+    });
   });
-
-  qs<HTMLFormElement>("#admin-image-upload-form")?.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const form = e.currentTarget as HTMLFormElement;
-    const fileInput = qs<HTMLInputElement>("#img-up-file");
-    const file = fileInput?.files?.[0];
-    const fd = new FormData(form);
-    const altText = String(fd.get("altText") ?? "").trim();
-    const category = String(fd.get("category") ?? "gallery") as SiteImageCategory;
-    const placement = String(fd.get("placement") ?? "").trim();
-    const active = form.querySelector<HTMLInputElement>('input[name="active"]')?.checked ?? true;
-    const btn = qs<HTMLButtonElement>("#img-up-save-btn");
-
-    if (!file) {
-      showBanner("error", "Please choose an image file.");
-      return;
-    }
-    if (!altText) {
-      showBanner("error", "Alt text is required.");
-      return;
-    }
-    if (btn) btn.disabled = true;
-    state.imageUploadProgress = 0;
-    try {
-      const uploaded = await uploadSiteImageFile(file, (pct) => {
-        state.imageUploadProgress = pct;
-        const bar = qs<HTMLElement>(".admin-upload-bar");
-        const wrap = qs<HTMLElement>(".admin-upload-bar-wrap span");
-        if (bar) bar.style.width = `${pct}%`;
-        if (wrap) wrap.textContent = `Uploading… ${pct}%`;
-      });
-      const id = await addSiteImageDoc({
-        url: uploaded.url,
-        source: "upload",
-        category,
-        altText,
-        placement,
-        active,
-        sortOrder: state.siteImages.length,
-        storagePath: uploaded.path,
-      });
-      audit("Uploaded image", "siteImage", id, altText, `Category: ${category}`);
-      state.imageUploadProgress = null;
-      showBanner("success", "Image uploaded and published.");
-      renderShell(root);
-    } catch (err) {
-      state.imageUploadProgress = null;
-      showBanner("error", getReadableFirebaseError(err));
-      if (btn) btn.disabled = false;
-      renderShell(root);
-    }
+  root.querySelectorAll<HTMLButtonElement>("[data-team-active]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (!isOwner()) return;
+      const uid = btn.dataset.teamActive;
+      const active = btn.dataset.targetActive === "1";
+      if (!uid) return;
+      btn.disabled = true;
+      try {
+        await setTeamMemberActiveFn(uid, active);
+        const m = state.admins.find((a) => a.id === uid);
+        audit(active ? "Reactivated team member" : "Deactivated team member", "team", uid, m?.name ?? uid);
+        showBanner("success", active ? "Team member reactivated." : "Team member deactivated.");
+      } catch (err) {
+        showBanner("error", getReadableFirebaseError(err));
+        btn.disabled = false;
+      }
+    });
   });
-
-  qs<HTMLFormElement>("#admin-image-bulk-form")?.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const form = e.currentTarget as HTMLFormElement;
-    const fd = new FormData(form);
-    const urls = splitLines(String(fd.get("urls") ?? ""));
-    const category = String(fd.get("category") ?? "gallery") as SiteImageCategory;
-    const placement = String(fd.get("placement") ?? "").trim();
-    const altPrefix = String(fd.get("altPrefix") ?? "").trim();
-    const btn = qs<HTMLButtonElement>("#img-bulk-save-btn");
-
-    if (urls.length === 0 || !altPrefix) {
-      showBanner("error", "Enter at least one URL and an alt text prefix.");
-      return;
-    }
-    if (btn) btn.disabled = true;
-    try {
-      const baseOrder = state.siteImages.length;
-      const items = urls.slice(0, 50).map((url, idx) => ({
-        url,
-        category,
-        placement,
-        altText: `${altPrefix} ${idx + 1}`,
-        sortOrder: baseOrder + idx,
-      }));
-      const count = await bulkAddSiteImagesDoc(items);
-      audit("Bulk added images", "siteImage", "bulk", `${count} images`, `Category: ${category}`);
-      showBanner("success", `Added ${count} image(s) to ${category}.`);
-      form.reset();
-    } catch (err) {
-      showBanner("error", getReadableFirebaseError(err));
-    } finally {
-      if (btn) btn.disabled = false;
-    }
+  root.querySelectorAll<HTMLButtonElement>("[data-team-reset]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (!isOwner()) return;
+      const email = btn.dataset.teamReset;
+      if (!email) return;
+      btn.disabled = true;
+      try {
+        await sendTeamPasswordReset(email);
+        audit("Sent password reset email", "team", email, email);
+        showBanner("success", `Password reset email sent to ${email}.`);
+      } catch (err) {
+        showBanner("error", getReadableFirebaseError(err));
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  });
+  root.querySelectorAll<HTMLButtonElement>("[data-team-remove]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (!isOwner()) return;
+      const member = state.admins.find((a) => a.id === btn.dataset.teamRemove);
+      if (!member) return;
+      state.dialog = { kind: "removeTeamMember", member };
+      renderShell(root);
+    });
   });
 
   root.querySelectorAll<HTMLInputElement>("[data-img-select]").forEach((cb) => {
@@ -3698,6 +5023,7 @@ function bindEvents(root: HTMLElement): void {
       const imgs = state.siteImages.filter((i) => state.selectedImageIds.includes(i.id));
       if (imgs.length === 0) return;
       if (action === "delete") {
+        if (!isOwner()) return;
         state.dialog = { kind: "bulkDeleteImages", images: imgs };
         renderShell(root);
         return;
@@ -3948,8 +5274,25 @@ function bindEvents(root: HTMLElement): void {
     });
   });
 
+  root.querySelectorAll<HTMLButtonElement>("[data-del-resume-upload]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (!isOwner()) return;
+      const rec = state.resumeUploads.find((u) => u.id === btn.dataset.delResumeUpload);
+      if (!rec) return;
+      if (!window.confirm(`Delete follow-up resume "${rec.resumeFileName}"?`)) return;
+      try {
+        await deleteResumeUploadDoc(rec);
+        audit("Deleted follow-up resume", "application", rec.id, rec.resumeFileName, `Ref: ${rec.referenceNumber}`);
+        showBanner("success", "Follow-up resume deleted.");
+      } catch (err) {
+        showBanner("error", getReadableFirebaseError(err));
+      }
+    });
+  });
+
   root.querySelectorAll<HTMLButtonElement>("[data-app-delete]").forEach((btn) => {
     btn.addEventListener("click", async () => {
+      if (!isOwner()) return;
       const app = state.applications.find((a) => a.id === btn.dataset.appDelete);
       if (!app) return;
       if (!window.confirm(`Delete application from ${app.fullName}?`)) return;
@@ -4012,6 +5355,7 @@ function bindEvents(root: HTMLElement): void {
   });
   root.querySelectorAll<HTMLButtonElement>("[data-msg-delete]").forEach((btn) => {
     btn.addEventListener("click", async () => {
+      if (!isOwner()) return;
       const msg = state.messages.find((m) => m.id === btn.dataset.msgDelete);
       if (!msg) return;
       if (!window.confirm(`Delete message from ${msg.name}?`)) return;
@@ -4055,6 +5399,7 @@ function bindEvents(root: HTMLElement): void {
   });
   root.querySelectorAll<HTMLButtonElement>("[data-del-placement]").forEach((btn) => {
     btn.addEventListener("click", async () => {
+      if (!isOwner()) return;
       const id = btn.dataset.delPlacement;
       if (!id) return;
       if (!window.confirm("Remove this placement?")) return;
@@ -4126,7 +5471,6 @@ function bindEvents(root: HTMLElement): void {
       heroHeadlineMid: String(fd.get("heroHeadlineMid") ?? "").trim(),
       heroHeadlineBottom: String(fd.get("heroHeadlineBottom") ?? "").trim(),
       heroTagline: String(fd.get("heroTagline") ?? "").trim(),
-      contactPhone: String(fd.get("contactPhone") ?? "").trim(),
       contactAddressLine1: String(fd.get("contactAddressLine1") ?? "").trim(),
       contactAddressLine2: String(fd.get("contactAddressLine2") ?? "").trim(),
       internationalCountries: String(fd.get("internationalCountries") ?? "").trim(),
@@ -4227,6 +5571,7 @@ function bindEvents(root: HTMLElement): void {
 
   root.querySelectorAll<HTMLButtonElement>("[data-rev-delete]").forEach((btn) => {
     btn.addEventListener("click", () => {
+      if (!isOwner()) return;
       const rev = state.reviews.find((r) => r.id === btn.dataset.revDelete);
       if (!rev) return;
       state.dialog = { kind: "deleteReview", review: rev };
@@ -4235,6 +5580,7 @@ function bindEvents(root: HTMLElement): void {
   });
 
   qs("#delete-sample-reviews-btn")?.addEventListener("click", () => {
+    if (!isOwner()) return;
     const sampleIds = state.reviews.filter((r) => r.sample === true).map((r) => r.id);
     if (sampleIds.length === 0) return;
     state.dialog = { kind: "deleteSampleReviews", sampleIds };
@@ -4242,6 +5588,7 @@ function bindEvents(root: HTMLElement): void {
   });
 
   qs("#export-reviews-csv")?.addEventListener("click", () => {
+    if (!isOwner()) return;
     const headers = [
       "ID",
       "Status",
@@ -4419,13 +5766,22 @@ function bindEvents(root: HTMLElement): void {
     }
   });
 
-  // Export events
-  qs("#export-apps-csv")?.addEventListener("click", exportApplicationsCsv);
-  qs("#export-msgs-csv")?.addEventListener("click", exportMessagesCsv);
+  // Export events (owner only)
+  qs("#export-apps-csv")?.addEventListener("click", () => {
+    if (!isOwner()) return;
+    exportApplicationsCsv();
+  });
+  qs("#export-msgs-csv")?.addEventListener("click", () => {
+    if (!isOwner()) return;
+    exportMessagesCsv();
+  });
 }
 
 function attachSubscriptions(root: HTMLElement): void {
   unsubs.forEach((fn) => fn());
+  appsBooted = false;
+  msgsBooted = false;
+  resumeUploadsBooted = false;
   unsubs = [
     subscribeAllJobs(
       (items) => {
@@ -4436,13 +5792,58 @@ function attachSubscriptions(root: HTMLElement): void {
     ),
     subscribeApplications(
       (items) => {
+        if (appsBooted) {
+          for (const a of items) {
+            if (!seenAppIds.has(a.id) && !a.read) {
+              notifyBrowser("New application received", `${a.fullName} — ${a.positionApplyingFor || "Job seeker profile"}`);
+            }
+          }
+        }
+        seenAppIds = new Set(items.map((a) => a.id));
+        appsBooted = true;
         state.applications = items;
         if (!state.dialog) renderShell(root);
       },
       (err) => showBanner("error", getReadableFirebaseError(err)),
     ),
+    subscribeResumeUploads(
+      (items) => {
+        if (resumeUploadsBooted) {
+          for (const u of items) {
+            if (!seenResumeUploadIds.has(u.id) && !u.read) {
+              notifyBrowser("Follow-up resume uploaded", `${u.resumeFileName} (Ref ${u.referenceNumber})`);
+            }
+          }
+        }
+        seenResumeUploadIds = new Set(items.map((u) => u.id));
+        resumeUploadsBooted = true;
+        state.resumeUploads = items;
+        // Auto-match by reference number when not yet linked
+        for (const u of items) {
+          if (!u.matchedApplicationId && u.referenceNumber) {
+            const match = state.applications.find(
+              (a) => a.referenceNumber.trim().toUpperCase() === u.referenceNumber.trim().toUpperCase(),
+            );
+            if (match) {
+              void updateResumeUploadFields(u.id, { matchedApplicationId: match.id }).catch(() => undefined);
+            }
+          }
+        }
+        if (state.tab === "applications" && !state.dialog) renderShell(root);
+      },
+      (err) => showBanner("error", getReadableFirebaseError(err)),
+    ),
     subscribeMessages(
       (items) => {
+        if (msgsBooted) {
+          for (const m of items) {
+            if (!seenMsgIds.has(m.id) && !m.read) {
+              notifyBrowser("New message received", `${m.name} — ${m.topic || m.company || m.type}`);
+            }
+          }
+        }
+        seenMsgIds = new Set(items.map((m) => m.id));
+        msgsBooted = true;
         state.messages = items;
         if (!state.dialog) renderShell(root);
       },
@@ -4496,6 +5897,19 @@ function attachSubscriptions(root: HTMLElement): void {
       }
     }),
   ];
+  if (isOwner()) {
+    unsubs.push(
+      subscribeAdmins(
+        (members) => {
+          state.admins = members;
+          if (state.tab === "team" && !state.dialog) {
+            renderShell(root);
+          }
+        },
+        (err) => showBanner("error", getReadableFirebaseError(err)),
+      ),
+    );
+  }
 }
 
 onReady(() => {
@@ -4514,14 +5928,17 @@ onReady(() => {
       window.location.replace("/");
       return;
     }
-    const allowed = await verifyAdminAccess(user);
-    if (!allowed) {
+    const member = await verifyAdminAccess(user);
+    if (!member) {
+      const deniedEmail = user.email ?? "";
+      const deniedUid = user.uid;
       await signOut(auth!);
-      window.location.replace("/");
+      renderAccessDeniedState(root, deniedEmail, deniedUid);
       return;
     }
 
     state.user = user;
+    state.currentMember = member;
     renderShell(root);
     attachSubscriptions(root);
 

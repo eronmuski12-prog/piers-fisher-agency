@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Apply for Role | Piers Fisher Agency</title>
+    <meta name="description" content="Submit a confidential application for this position through Piers Fisher Agency." />
+    <meta property="og:title" content="Apply for Role | Piers Fisher Agency" />
+    <meta property="og:description" content="Complete your confidential executive or specialist application with Piers Fisher Agency." />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://piersfisheragency.com/apply" />
+    <meta name="theme-color" content="#FAF7F0" />
+    <link rel="canonical" href="https://piersfisheragency.com/apply" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta property="og:image" content="/favicon.svg" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <script>
+      (function () {
+        try {
+          var s = localStorage.getItem("pf-theme-mode");
+          var t = s === "dark" || s === "light" ? s : (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+          document.documentElement.setAttribute("data-theme", t);
+          document.documentElement.style.colorScheme = t;
+          var m = document.querySelector('meta[name="theme-color"]');
+          if (m) m.setAttribute("content", t === "dark" ? "#1C1814" : "#FAF7F0");
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="site-header"></div>
+    <main id="main-content" tabindex="-1"></main>
+    <div id="site-footer"></div>
+    <script type="module" src="/src/pages/apply.ts"></script>
+  </body>
+</html>

@@ -4,6 +4,7 @@ import {
   imageLibrary,
   renderImageHtml,
 } from "../data/images";
+import { createActivityGenerator, formatActivityTimeframe } from "../data/reviews";
 import { subscribeSiteImages } from "../lib/firestore-service";
 import type {
   ActivityTickerItem,
@@ -711,6 +712,77 @@ export function initStickySplits(root: ParentNode = document): void {
   });
 }
 
+interface LiveTickerController {
+  setRealItems(items: readonly ActivityTickerItem[]): void;
+  destroy(): void;
+}
+
+const tickerControllers = new WeakMap<HTMLElement, LiveTickerController>();
+
+function normalizeTickerLabel(label: string): string {
+  return label.replace(/:\s*$/, "").trim();
+}
+
+function renderTickerItemHtml(item: ActivityTickerItem, createdAtMs: number): string {
+  const label = normalizeTickerLabel(item.label);
+  const hasAge = typeof item.ageMinutes === "number" && Number.isFinite(item.ageMinutes);
+  const ageAttrs = hasAge
+    ? ` data-age-minutes="${Math.round(item.ageMinutes!)}" data-created-at="${createdAtMs}"`
+    : "";
+  const displayTime = hasAge ? formatActivityTimeframe(item.ageMinutes!) : item.timeAgo;
+  return `
+      <span class="ticker-item"${item.isDynamic ? ' data-ticker-dynamic="true"' : ""}>
+        <strong>${escapeHtml(label)}:</strong>
+        <span>${escapeHtml(item.detail)}</span>
+        <span class="ticker-time"${ageAttrs}>&middot; ${escapeHtml(displayTime)}</span>
+      </span>`;
+}
+
+function createTickerItemElement(item: ActivityTickerItem, createdAtMs: number): HTMLElement {
+  const span = document.createElement("span");
+  span.className = "ticker-item";
+  if (item.isDynamic) {
+    span.dataset.tickerDynamic = "true";
+  }
+
+  const strong = document.createElement("strong");
+  strong.textContent = `${normalizeTickerLabel(item.label)}:`;
+
+  const detail = document.createElement("span");
+  detail.textContent = item.detail;
+
+  const time = document.createElement("span");
+  time.className = "ticker-time";
+  const hasAge = typeof item.ageMinutes === "number" && Number.isFinite(item.ageMinutes);
+  if (hasAge) {
+    time.dataset.ageMinutes = String(Math.round(item.ageMinutes!));
+    time.dataset.createdAt = String(createdAtMs);
+    time.textContent = `· ${formatActivityTimeframe(item.ageMinutes!)}`;
+  } else {
+    time.textContent = `· ${item.timeAgo}`;
+  }
+
+  span.append(strong, detail, time);
+  return span;
+}
+
+function refreshTickerTimestamps(track: HTMLElement): void {
+  const now = Date.now();
+  qsa<HTMLElement>(".ticker-time[data-age-minutes][data-created-at]", track).forEach((el) => {
+    const baseAge = Number(el.dataset.ageMinutes);
+    const createdAt = Number(el.dataset.createdAt);
+    if (!Number.isFinite(baseAge) || !Number.isFinite(createdAt)) return;
+    const elapsedMinutes = Math.max(0, (now - createdAt) / 60000);
+    el.textContent = `· ${formatActivityTimeframe(baseAge + elapsedMinutes)}`;
+  });
+}
+
+function readTrackGapPx(track: HTMLElement): number {
+  const style = window.getComputedStyle(track);
+  const parsed = Number.parseFloat(style.columnGap || style.gap || "48");
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : 48;
+}
+
 /**
  * Live activity ticker over an image band (placements & newly opened US roles).
  */
@@ -718,15 +790,9 @@ export function renderLiveTickerHtml(
   items: readonly ActivityTickerItem[],
   bgImageKey: string,
 ): string {
-  const repeated = [...items, ...items]
-    .map(
-      (item) => `
-      <span class="ticker-item">
-        <strong>${escapeHtml(item.label)}:</strong>
-        <span>${escapeHtml(item.detail)}</span>
-        <span class="ticker-time">&middot; ${escapeHtml(item.timeAgo)}</span>
-      </span>`,
-    )
+  const createdAtMs = Date.now();
+  const initialHtml = [...items, ...items]
+    .map((item) => renderTickerItemHtml(item, createdAtMs))
     .join("");
 
   return `
@@ -741,11 +807,204 @@ export function renderLiveTickerHtml(
       <div class="live-ticker-inner">
         <span class="live-ticker-label">Recent Activity</span>
         <div class="live-ticker-viewport">
-          <div class="live-ticker-track">${repeated}</div>
+          <div class="live-ticker-track" data-live-ticker-track>${initialHtml}</div>
         </div>
       </div>
     </section>
   `;
+}
+
+/**
+ * Activates infinite continuous streaming & DOM recycling on every live ticker band.
+ * Keeps DOM size bounded while generating fresh non-repeating activity (2h, 5h, 7h & varied timeframes)
+ * for as long as a visitor stays on the site.
+ */
+export function initLiveTickers(root: ParentNode = document): void {
+  const bands = qsa<HTMLElement>(".live-ticker-band", root);
+  bands.forEach((band) => {
+    if (tickerControllers.has(band)) {
+      return;
+    }
+
+    const viewport = band.querySelector<HTMLElement>(".live-ticker-viewport");
+    const track = band.querySelector<HTMLElement>("[data-live-ticker-track], .live-ticker-track");
+    if (!viewport || !track) {
+      return;
+    }
+
+    const generator = createActivityGenerator();
+    const reducedMotion = prefersReducedMotion();
+
+    track.dataset.tickerEngine = "infinite";
+
+    // Trim the static CSS-fallback duplicate half so freshly generated items appear immediately.
+    const existingItems = qsa<HTMLElement>(".ticker-item", track);
+    if (existingItems.length >= 6 && existingItems.length % 2 === 0) {
+      const half = existingItems.length / 2;
+      let isDuplicated = true;
+      for (let i = 0; i < half; i += 1) {
+        if (existingItems[i].textContent !== existingItems[i + half].textContent) {
+          isDuplicated = false;
+          break;
+        }
+      }
+      if (isDuplicated) {
+        for (let i = half; i < existingItems.length; i += 1) {
+          existingItems[i].remove();
+        }
+      }
+    }
+
+    const ensureBuffer = (currentOffsetPx: number): void => {
+      const minWidth = Math.max(viewport.clientWidth * 2.2, 2400);
+      let safety = 0;
+      while (track.scrollWidth - currentOffsetPx < minWidth && safety < 24) {
+        track.appendChild(createTickerItemElement(generator.next(), Date.now()));
+        safety += 1;
+      }
+    };
+
+    ensureBuffer(0);
+
+    let isPaused = false;
+    let offsetPx = 0;
+    let lastTs = 0;
+    let rafId = 0;
+    let destroyed = false;
+    let cachedGapPx = readTrackGapPx(track);
+    const speedPxPerSec = 52;
+
+    const onEnter = (): void => {
+      isPaused = true;
+    };
+    const onLeave = (): void => {
+      isPaused = false;
+      lastTs = 0;
+    };
+    const onResize = (): void => {
+      cachedGapPx = readTrackGapPx(track);
+      if (!reducedMotion) {
+        ensureBuffer(offsetPx);
+      }
+    };
+
+    band.addEventListener("pointerenter", onEnter);
+    band.addEventListener("pointerleave", onLeave);
+    band.addEventListener("focusin", onEnter);
+    band.addEventListener("focusout", onLeave);
+    window.addEventListener("resize", onResize, { passive: true });
+
+    const clockId = window.setInterval(() => {
+      if (destroyed || !track.isConnected) {
+        destroy();
+        return;
+      }
+      if (isTabVisible()) {
+        refreshTickerTimestamps(track);
+      }
+    }, 60_000);
+
+    const step = (ts: number): void => {
+      if (destroyed) return;
+      if (!band.isConnected || !track.isConnected) {
+        destroy();
+        return;
+      }
+
+      const tabHidden = !isTabVisible() || document.body.classList.contains("tab-hidden");
+      const offscreen = band.dataset.offscreen === "true";
+
+      if (isPaused || tabHidden || offscreen) {
+        lastTs = 0;
+        rafId = window.requestAnimationFrame(step);
+        return;
+      }
+
+      if (lastTs === 0) {
+        lastTs = ts;
+      }
+      const dtSec = Math.min(0.05, Math.max(0, (ts - lastTs) / 1000));
+      lastTs = ts;
+      offsetPx += speedPxPerSec * dtSec;
+
+      let recycled = 0;
+      while (recycled < 4 && track.children.length > 2) {
+        const first = track.firstElementChild;
+        if (!(first instanceof HTMLElement)) break;
+        const stepWidth = first.offsetWidth + cachedGapPx;
+        if (stepWidth <= 0 || stepWidth > offsetPx) break;
+        offsetPx -= stepWidth;
+        first.remove();
+        track.appendChild(createTickerItemElement(generator.next(), Date.now()));
+        recycled += 1;
+      }
+
+      if (recycled > 0) {
+        ensureBuffer(offsetPx);
+      }
+
+      track.style.transform = `translate3d(${-offsetPx.toFixed(2)}px, 0, 0)`;
+      rafId = window.requestAnimationFrame(step);
+    };
+
+    const destroy = (): void => {
+      if (destroyed) return;
+      destroyed = true;
+      if (rafId) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      window.clearInterval(clockId);
+      band.removeEventListener("pointerenter", onEnter);
+      band.removeEventListener("pointerleave", onLeave);
+      band.removeEventListener("focusin", onEnter);
+      band.removeEventListener("focusout", onLeave);
+      window.removeEventListener("resize", onResize);
+      tickerControllers.delete(band);
+    };
+
+    const controller: LiveTickerController = {
+      setRealItems(items: readonly ActivityTickerItem[]): void {
+        generator.setRealItems(items);
+        if (reducedMotion && items.length > 0) {
+          const newest = items[0];
+          const existingFirst = track.firstElementChild;
+          if (existingFirst && existingFirst.textContent?.includes(newest.detail)) {
+            return;
+          }
+          track.prepend(createTickerItemElement(newest, Date.now()));
+          while (track.children.length > 10 && track.lastElementChild) {
+            track.lastElementChild.remove();
+          }
+        }
+      },
+      destroy,
+    };
+
+    tickerControllers.set(band, controller);
+
+    if (!reducedMotion) {
+      rafId = window.requestAnimationFrame(step);
+    }
+  });
+}
+
+/**
+ * Seamlessly blends real Firestore placement activity into an already-running infinite ticker
+ * without resetting scroll position or interrupting playback.
+ */
+export function updateLiveTickerItems(
+  host: HTMLElement | null,
+  items: readonly ActivityTickerItem[],
+): void {
+  if (!host) return;
+  const band = host.querySelector<HTMLElement>(".live-ticker-band");
+  if (!band) return;
+  if (!tickerControllers.has(band)) {
+    initLiveTickers(host);
+  }
+  const controller = tickerControllers.get(band);
+  controller?.setRealItems(items);
 }
 
 /**
@@ -932,6 +1191,7 @@ function initLiveSiteImagesSync(): void {
 export function initDynamicMedia(): void {
   initVisibilityPause();
   initOffscreenAnimationPause();
+  initLiveTickers();
   initBlurUpImages();
   initMosaicWalls();
   initDraggableCarousels();

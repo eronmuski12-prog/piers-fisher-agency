@@ -2,33 +2,40 @@
   "entities": {
     "Admin": {
       "title": "Admin",
-      "description": "Authorized partner UID registry entry granting access to the admin console.",
+      "description": "Authorized team member account stored by Firebase Auth UID with role-based permissions.",
       "type": "object",
       "properties": {
-        "role": {
-          "type": "string",
-          "enum": ["admin"],
-          "description": "Assigned administrative role."
-        },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
         "email": {
           "type": "string",
           "format": "email",
           "maxLength": 200,
-          "description": "Partner email address associated with this UID."
-        }
+          "description": "Team member email address associated with this UID."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["owner", "member"],
+          "description": "Assigned administrative role."
+        },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "lastLoginAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["role"]
+      "required": ["name", "email", "role", "active", "createdAt", "createdBy"]
     },
     "Job": {
       "title": "Job",
       "description": "Executive search or direct-hire mandate published to the Piers Fisher Agency job board.",
       "type": "object",
       "properties": {
+        "slug": { "type": "string", "maxLength": 200 },
         "title": { "type": "string", "minLength": 1, "maxLength": 200 },
         "company": { "type": "string", "minLength": 1, "maxLength": 200 },
         "companyName": { "type": "string", "minLength": 1, "maxLength": 200 },
-        "companyOverview": { "type": "string", "maxLength": 3000 },
+        "companyOverview": { "type": "string", "maxLength": 5000 },
         "companyLogoUrl": { "type": "string", "maxLength": 600 },
+        "companyLogoStoragePath": { "type": "string", "maxLength": 400 },
         "industry": {
           "type": "string",
           "enum": [
@@ -44,12 +51,14 @@
           ]
         },
         "location": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "locationNote": { "type": "string", "maxLength": 300 },
         "region": { "type": "string", "enum": ["US", "International"] },
         "type": {
           "type": "string",
           "enum": ["Executive Search", "Permanent", "Contract", "Advisory"]
         },
         "employmentType": { "type": "string", "maxLength": 100 },
+        "employmentNote": { "type": "string", "maxLength": 200 },
         "workMode": {
           "type": "string",
           "enum": ["On-site", "Hybrid", "Remote", "Remote, with regular travel required"]
@@ -60,10 +69,11 @@
         "salaryUnit": { "type": "string", "enum": ["year", "hour"] },
         "salaryNote": { "type": "string", "maxLength": 300 },
         "salaryLabel": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "salaryDisplay": { "type": "string", "maxLength": 160 },
         "postedDate": { "type": "string", "minLength": 4, "maxLength": 40 },
         "applicationDeadline": { "type": "string", "maxLength": 40 },
         "urgency": { "type": "string", "enum": ["Standard", "Urgent", "Critical"] },
-        "status": { "type": "string", "enum": ["open", "filled", "on_hold", "closed"] },
+        "status": { "type": "string", "enum": ["draft", "open", "filled", "on_hold", "closed"] },
         "filledAt": { "type": "string", "format": "date-time" },
         "filledNote": { "type": "string", "maxLength": 600 },
         "placementId": { "type": "string", "maxLength": 128 },
@@ -72,14 +82,16 @@
         "featured": { "type": "boolean" },
         "imageKey": { "type": "string", "maxLength": 80 },
         "jobImageUrl": { "type": "string", "maxLength": 600 },
+        "jobImageStoragePath": { "type": "string", "maxLength": 400 },
         "summary": { "type": "string", "maxLength": 5000 },
         "roleOverview": { "type": "string", "maxLength": 5000 },
-        "responsibilities": { "type": "array", "description": "Up to 40 responsibility bullet strings." },
-        "requirements": { "type": "array", "description": "Up to 40 requirement bullet strings." },
-        "requiredQualifications": { "type": "array", "description": "Up to 40 qualification bullet strings." },
-        "requiredExperience": { "type": "array", "description": "Up to 40 experience bullet strings." },
-        "preferredQualifications": { "type": "array", "description": "Up to 40 preferred qualification strings." },
-        "competenciesExpected": { "type": "array", "description": "Up to 40 competency bullet strings." },
+        "responsibilities": { "type": "array", "description": "Up to 60 responsibility bullet strings." },
+        "requirements": { "type": "array", "description": "Up to 60 requirement bullet strings." },
+        "requiredQualifications": { "type": "array", "description": "Up to 60 qualification bullet strings." },
+        "requiredExperience": { "type": "array", "description": "Up to 60 experience bullet strings." },
+        "preferredQualifications": { "type": "array", "description": "Up to 60 preferred qualification strings." },
+        "competenciesExpected": { "type": "array", "description": "Up to 60 competency bullet strings." },
+        "additionalSections": { "type": "array", "description": "Up to 20 extra custom section maps with heading and content." },
         "sample": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -102,6 +114,19 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "JobPrivate": {
+      "title": "JobPrivate",
+      "description": "Admin-only private metadata associated with a job posting (internal notes, raw pasted text, and parse warnings).",
+      "type": "object",
+      "properties": {
+        "jobId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "internalNotes": { "type": "string", "maxLength": 15000 },
+        "descriptionRaw": { "type": "string", "maxLength": 40000 },
+        "parseWarnings": { "type": "array", "description": "Up to 50 parse warning objects." },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["jobId", "internalNotes", "descriptionRaw", "parseWarnings", "updatedAt"]
     },
     "Application": {
       "title": "Application",
@@ -264,11 +289,12 @@
       "type": "object",
       "properties": {
         "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorName": { "type": "string", "maxLength": 160 },
         "actorEmail": { "type": "string", "format": "email", "maxLength": 200 },
         "action": { "type": "string", "minLength": 1, "maxLength": 120 },
         "entityType": {
           "type": "string",
-          "enum": ["job", "placement", "siteImage", "application", "message", "siteContent", "review"]
+          "enum": ["job", "placement", "siteImage", "application", "message", "siteContent", "review", "team"]
         },
         "entityId": { "type": "string", "maxLength": 128 },
         "entityLabel": { "type": "string", "maxLength": 240 },
@@ -276,6 +302,25 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["actorUid", "actorEmail", "action", "entityType", "entityId", "entityLabel", "createdAt"]
+    },
+    "ResumeUpload": {
+      "title": "ResumeUpload",
+      "description": "Standalone resume file uploaded later via /upload-resume and matched by application reference number.",
+      "type": "object",
+      "properties": {
+        "referenceNumber": { "type": "string", "minLength": 3, "maxLength": 40, "pattern": "^[A-Z0-9\\-]+$" },
+        "resumeUrl": { "type": "string", "maxLength": 1200 },
+        "resumeFileName": { "type": "string", "maxLength": 260 },
+        "resumeContentType": { "type": "string", "maxLength": 160 },
+        "resumeSizeBytes": { "type": "number" },
+        "resumeStoragePath": { "type": "string", "maxLength": 400 },
+        "matchedApplicationId": { "type": "string", "maxLength": 128 },
+        "read": { "type": "boolean" },
+        "website": { "type": "string", "maxLength": 0 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["referenceNumber", "resumeUrl", "resumeFileName", "resumeContentType", "resumeSizeBytes", "resumeStoragePath", "read", "createdAt"]
     },
     "Review": {
       "title": "Review",
@@ -362,7 +407,6 @@
         "heroHeadlineMid",
         "heroHeadlineBottom",
         "heroTagline",
-        "contactPhone",
         "contactAddressLine1",
         "contactAddressLine2",
         "internationalCountries",
@@ -380,11 +424,19 @@
     },
     "/jobs/{jobId}": {
       "schema": { "$ref": "#/entities/Job" },
-      "description": "Publicly readable job mandates; create, update, and delete restricted to verified admins."
+      "description": "Public read only for open and filled job mandates; drafts, on_hold, and closed readable by active admins only; create/update active admins; delete owner-only."
+    },
+    "/jobsPrivate/{jobId}": {
+      "schema": { "$ref": "#/entities/JobPrivate" },
+      "description": "Admin-only private metadata (internalNotes, descriptionRaw, parseWarnings) isolated from public job reads."
     },
     "/applications/{applicationId}": {
       "schema": { "$ref": "#/entities/Application" },
-      "description": "Public create-only candidate submissions with strict validation and PII isolation; read/update/delete restricted to verified admins."
+      "description": "Public create-only candidate submissions with strict validation and PII isolation; read/update restricted to active admins; delete owner-only."
+    },
+    "/resumeUploads/{uploadId}": {
+      "schema": { "$ref": "#/entities/ResumeUpload" },
+      "description": "Public create-only standalone resume uploads keyed by reference number; admin read/update; owner-only delete."
     },
     "/messages/{messageId}": {
       "schema": { "$ref": "#/entities/Message" },

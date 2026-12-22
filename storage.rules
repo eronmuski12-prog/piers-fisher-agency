@@ -2,11 +2,18 @@ rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
 
-    // Replace REPLACE_WITH_ADMIN_UID with your Firebase Auth admin user's UID.
-    // Note: Firebase Storage security rules cannot call Firestore directly unless
-    // using custom claims, so keep this UID synchronized with firestore.rules.
+    // Multi-team RBAC synchronized via custom claims set by Cloud Functions
+    // (or scripts/bootstrap-owner.ts for the initial owner).
     function isAdmin() {
-      return request.auth != null && request.auth.uid == 'REPLACE_WITH_ADMIN_UID';
+      return request.auth != null
+        && request.auth.token.active == true
+        && request.auth.token.role in ['owner', 'member'];
+    }
+
+    function isOwner() {
+      return request.auth != null
+        && request.auth.token.active == true
+        && request.auth.token.role == 'owner';
     }
 
     function isValidResumeType() {
@@ -15,57 +22,81 @@ service firebase.storage {
         || request.resource.contentType == 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
     }
 
-    // Public resume uploads strictly scoped to /resumes/{random-id}/{fileName},
-    // max 5 MB, PDF / DOC / DOCX only. Only admin may read, list, or delete.
-    match /resumes/{uploadId}/{fileName} {
-      allow create: if request.resource != null
-        && request.resource.size > 0
-        && request.resource.size <= 5 * 1024 * 1024
-        && isValidResumeType()
-        && uploadId.size() >= 8
-        && uploadId.size() <= 120
-        && fileName.size() >= 3
-        && fileName.size() <= 200;
-      allow read, delete: if isAdmin();
-      allow update: if false;
-    }
-
-    function isValidSiteImageType() {
+    function isValidImageType() {
       return request.resource.contentType == 'image/jpeg'
         || request.resource.contentType == 'image/png'
         || request.resource.contentType == 'image/webp';
     }
 
-    // Managed website image uploads: public read, admin-only create/delete,
-    // JPG / PNG / WebP only, max 5 MB.
+    function isValidPathSegment(uploadId, fileName) {
+      return uploadId.size() >= 8
+        && uploadId.size() <= 120
+        && fileName.size() >= 3
+        && fileName.size() <= 200;
+    }
+
+    // Public resume uploads strictly scoped to /resumes/{random-id}/{fileName},
+    // max 5 MB, PDF / DOC / DOCX only. Admins can read; only owners can delete.
+    match /resumes/{uploadId}/{fileName} {
+      allow create: if request.resource != null
+        && request.resource.size > 0
+        && request.resource.size <= 5 * 1024 * 1024
+        && isValidResumeType()
+        && isValidPathSegment(uploadId, fileName);
+      allow read: if isAdmin();
+      allow delete: if isOwner();
+      allow update: if false;
+    }
+
+    // Managed website image library uploads: public read, admin create, owner delete.
     match /siteImages/{uploadId}/{fileName} {
       allow read: if true;
       allow create: if isAdmin()
         && request.resource != null
         && request.resource.size > 0
         && request.resource.size <= 5 * 1024 * 1024
-        && isValidSiteImageType()
-        && uploadId.size() >= 8
-        && uploadId.size() <= 120
-        && fileName.size() >= 3
-        && fileName.size() <= 200;
-      allow delete: if isAdmin();
+        && isValidImageType()
+        && isValidPathSegment(uploadId, fileName);
+      allow delete: if isOwner();
       allow update: if false;
     }
 
-    // Reviewer avatar photo uploads: public create & read so approved reviews display photos,
-    // admin-only delete, JPG / PNG / WebP only, max 3 MB.
+    // Job posting featured images: public read, admin create, owner delete.
+    match /jobImages/{uploadId}/{fileName} {
+      allow read: if true;
+      allow create: if isAdmin()
+        && request.resource != null
+        && request.resource.size > 0
+        && request.resource.size <= 5 * 1024 * 1024
+        && isValidImageType()
+        && isValidPathSegment(uploadId, fileName);
+      allow delete: if isOwner();
+      allow update: if false;
+    }
+
+    // Company logo uploads: public read, admin create, owner delete.
+    match /logos/{uploadId}/{fileName} {
+      allow read: if true;
+      allow create: if isAdmin()
+        && request.resource != null
+        && request.resource.size > 0
+        && request.resource.size <= 5 * 1024 * 1024
+        && isValidImageType()
+        && isValidPathSegment(uploadId, fileName);
+      allow delete: if isOwner();
+      allow update: if false;
+    }
+
+    // Reviewer avatar photo uploads: public create & read, owner-only delete,
+    // JPG / PNG / WebP only, max 5 MB.
     match /reviewPhotos/{uploadId}/{fileName} {
       allow read: if true;
       allow create: if request.resource != null
         && request.resource.size > 0
-        && request.resource.size <= 3 * 1024 * 1024
-        && isValidSiteImageType()
-        && uploadId.size() >= 8
-        && uploadId.size() <= 120
-        && fileName.size() >= 3
-        && fileName.size() <= 200;
-      allow delete: if isAdmin();
+        && request.resource.size <= 5 * 1024 * 1024
+        && isValidImageType()
+        && isValidPathSegment(uploadId, fileName);
+      allow delete: if isOwner();
       allow update: if false;
     }
 

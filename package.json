@@ -6,7 +6,9 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "grant-admin": "node scripts/grant-admin.mjs",
+    "revoke-admin": "node scripts/grant-admin.mjs --revoke"
   },
   "devDependencies": {
     "typescript": "^7.0.2",

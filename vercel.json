@@ -6,6 +6,7 @@
     { "source": "/about.html", "destination": "/about", "permanent": true },
     { "source": "/services.html", "destination": "/services", "permanent": true },
     { "source": "/jobs.html", "destination": "/jobs", "permanent": true },
+    { "source": "/apply.html", "destination": "/apply", "permanent": true },
     { "source": "/employers.html", "destination": "/employers", "permanent": true },
     { "source": "/candidates.html", "destination": "/candidates", "permanent": true },
     { "source": "/gallery.html", "destination": "/gallery", "permanent": true },
@@ -15,5 +16,8 @@
     { "source": "/contact.html", "destination": "/contact", "permanent": true },
     { "source": "/privacy.html", "destination": "/privacy", "permanent": true },
     { "source": "/admin.html", "destination": "/admin", "permanent": true }
+  ],
+  "rewrites": [
+    { "source": "/jobs/:slug", "destination": "/job.html" }
   ]
 }

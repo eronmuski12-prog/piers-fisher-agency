@@ -13,6 +13,7 @@ const CLEAN_PAGES = [
   "about",
   "services",
   "jobs",
+  "apply",
   "employers",
   "candidates",
   "gallery",
@@ -63,6 +64,13 @@ function cleanUrlsPlugin(): Plugin {
 
       if (CLEAN_PAGE_SET.has(trimmed)) {
         req.url = `/${trimmed}.html${search}`;
+        next();
+        return;
+      }
+
+      // Dynamic dedicated job pages: /jobs/{slug} -> /job.html without redirecting
+      if (/^jobs\/[^/]+$/.test(trimmed) && !path.extname(trimmed)) {
+        req.url = `/job.html${search}`;
         next();
         return;
       }
@@ -131,6 +139,8 @@ export default defineConfig({
         about: page("about"),
         services: page("services"),
         jobs: page("jobs"),
+        job: page("job"),
+        apply: page("apply"),
         employers: page("employers"),
         candidates: page("candidates"),
         gallery: page("gallery"),

@@ -6,23 +6,14 @@ import {
   initDynamicMedia,
   renderLiveTickerHtml,
   renderPhotoMarqueeHtml,
+  updateLiveTickerItems,
 } from "../components/dynamic-media";
 import { mountFooter } from "../components/footer";
 import { mountHeader } from "../components/header";
-import { createModal } from "../components/modal";
 import { initPreloader } from "../components/preloader";
 import { initParallax, initReveal } from "../components/reveal";
-import {
-  CONTACT_EMAIL,
-  CONTACT_EMAIL_ARIA_LABEL,
-  CONTACT_MAILTO,
-  CONTACT_PHONE_ARIA_LABEL,
-  CONTACT_PHONE_DISPLAY,
-  CONTACT_PHONE_HREF,
-  getJobApplicationMailto,
-} from "../data/contact";
 import { createImagePicker, getImage, images, renderImageHtml } from "../data/images";
-import { allJobIndustries, jobs as fallbackJobs, jobTypes } from "../data/jobs";
+import { allJobIndustries, jobs as fallbackJobs, getJobSlug, jobTypes } from "../data/jobs";
 import {
   getMergedTickerItems,
   subscribePlacements,
@@ -127,20 +118,26 @@ function renderJobMediaHtml(
 }
 
 function renderJobCard(job: Job, index: number, jobSiteImages: readonly SiteImage[]): string {
+  const slug = getJobSlug(job);
+  const jobUrl = `/jobs/${encodeURIComponent(slug)}`;
   const company = job.companyName ?? job.company;
   const logoUrl = sanitizeExternalUrl(job.companyLogoUrl);
   const status = job.status ?? "open";
   const isFilled = status === "filled";
   const fallbackSiteImg = getFallbackSiteJobImage(jobSiteImages, index);
+  const overview = (job.roleOverview || job.summary || "").trim();
+  const salaryText = job.salaryDisplay || job.salaryLabel;
   return `
     <article class="job-card${isFilled ? " is-filled" : ""}" data-job-card="${escapeHtml(job.id)}">
-      <div class="job-card-media">
-        ${renderJobMediaHtml(job, "(max-width: 680px) 100vw, (max-width: 1080px) 50vw, 33vw", true, fallbackSiteImg)}
-        <div class="job-card-badges">
-          ${isFilled ? renderJobStatusBadge(status) : renderUrgencyBadge(job.urgency)}
-          ${!isFilled && job.featured ? `<span class="urgency-badge is-featured">Featured</span>` : ""}
+      <a href="${jobUrl}" class="job-card-media-link" tabindex="-1" aria-hidden="true">
+        <div class="job-card-media">
+          ${renderJobMediaHtml(job, "(max-width: 680px) 100vw, (max-width: 1080px) 50vw, 33vw", true, fallbackSiteImg)}
+          <div class="job-card-badges">
+            ${isFilled ? renderJobStatusBadge(status) : renderUrgencyBadge(job.urgency)}
+            ${!isFilled && job.featured ? `<span class="urgency-badge is-featured">Featured</span>` : ""}
+          </div>
         </div>
-      </div>
+      </a>
       <div class="job-card-body">
         <div class="meta-line">
           ${logoUrl ? `<img src="${escapeHtml(logoUrl)}" alt="" class="job-company-logo" />` : ""}
@@ -148,7 +145,9 @@ function renderJobCard(job: Job, index: number, jobSiteImages: readonly SiteImag
           <span aria-hidden="true">&middot;</span>
           <span>${escapeHtml(job.employmentType ?? job.type)}</span>
         </div>
-        <h2 class="job-card-title">${escapeHtml(job.title)}</h2>
+        <h2 class="job-card-title">
+          <a href="${jobUrl}" class="job-card-title-link">${escapeHtml(job.title)}</a>
+        </h2>
         <p class="meta-line">
           <strong>${escapeHtml(company)}</strong>
           <span aria-hidden="true">&middot;</span>
@@ -156,27 +155,25 @@ function renderJobCard(job: Job, index: number, jobSiteImages: readonly SiteImag
           <span aria-hidden="true">&middot;</span>
           <span>${escapeHtml(job.workMode)}</span>
         </p>
+        ${overview ? `<p class="job-card-overview-clamp">${escapeHtml(overview)}</p>` : ""}
         <p class="job-card-salary">
-          ${escapeHtml(job.salaryLabel)}
+          ${escapeHtml(salaryText)}
           ${job.salaryNote ? `<span class="job-salary-note">${escapeHtml(job.salaryNote)}</span>` : ""}
         </p>
         ${
           isFilled
             ? `
-            ${job.filledNote ? `<p class="meta-line" style="margin-bottom:0.35rem;">${escapeHtml(job.filledNote)}</p>` : ""}
             <div class="job-card-actions">
-              <a href="/jobs?industry=${encodeURIComponent(job.industry)}" class="text-link" data-similar-industry="${escapeHtml(job.industry)}">See similar open roles &rarr;</a>
+              <a href="/jobs?industry=${encodeURIComponent(job.industry)}" class="text-link" data-similar-industry="${escapeHtml(job.industry)}">Similar roles &rarr;</a>
               <div class="job-card-btn-group">
-                <button type="button" class="btn btn-outline btn-sm" data-open-job="${escapeHtml(job.id)}">Details</button>
-                <button type="button" class="btn btn-outline btn-sm" disabled aria-disabled="true">Position filled</button>
+                <a href="${jobUrl}" class="btn btn-outline btn-sm">View role</a>
               </div>
             </div>`
             : `
             <div class="job-card-actions">
               <span class="meta-line">Posted ${escapeHtml(formatShortDate(job.postedDate))}</span>
               <div class="job-card-btn-group">
-                <a href="${getJobApplicationMailto(job.title)}" class="job-email-link" aria-label="${CONTACT_EMAIL_ARIA_LABEL}">Email</a>
-                <button type="button" class="btn btn-primary btn-sm" data-open-job="${escapeHtml(job.id)}">View &amp; Apply</button>
+                <a href="${jobUrl}" class="btn btn-primary btn-sm">View role</a>
               </div>
             </div>`
         }
@@ -196,8 +193,8 @@ function renderJobsPage(): void {
   let jobSiteImages: SiteImage[] = [];
   let hasLoaded = false;
   let showFilled = false;
-  const directJobId = getQueryParam("jobId");
-  let openedDirectJob = false;
+  const legacyJobRef = getQueryParam("jobId") || getQueryParam("id") || getQueryParam("slug");
+  let redirectedLegacy = false;
 
   const picker = createImagePicker(fallbackJobs.map((j) => getImage(j.imageKey).baseUrl));
   const heroBg = picker.pick("offices");
@@ -216,7 +213,6 @@ function renderJobsPage(): void {
 
   const state: JobFilterState = parseJobFilterState(window.location.search);
   let visibleCount = PAGE_SIZE;
-  const modal = createModal("job-detail-modal");
 
   const industryOptions = allJobIndustries
     .map(
@@ -360,8 +356,7 @@ function renderJobsPage(): void {
         <h2 class="parallax-title">Place a confidential brief with our US sector partners.</h2>
         <div class="hero-ctas" style="justify-content:center;">
           <a href="/employers#hiring-form" class="btn btn-gold">Start a Search</a>
-          <a href="${CONTACT_PHONE_HREF}" class="btn btn-outline-light" aria-label="${CONTACT_PHONE_ARIA_LABEL}">${CONTACT_PHONE_DISPLAY}</a>
-          <a href="${CONTACT_MAILTO}" class="btn btn-outline-light" aria-label="${CONTACT_EMAIL_ARIA_LABEL}">Email us</a>
+          <a href="/contact" class="btn btn-outline-light">Contact us</a>
         </div>
       </div>
     </section>
@@ -411,147 +406,6 @@ function renderJobsPage(): void {
         ${intlOptions.map((loc) => `<option value="${escapeHtml(loc)}"${state.location === loc ? " selected" : ""}>${escapeHtml(loc)}</option>`).join("")}
       </optgroup>
     `;
-  };
-
-  const renderBulletSection = (title: string, items: readonly string[] | undefined): string => {
-    if (!items || items.length === 0) return "";
-    return `
-      <div class="job-modal-section">
-        <h3>${escapeHtml(title)}</h3>
-        <ul class="check-list">${items.map((r) => `<li>${escapeHtml(r)}</li>`).join("")}</ul>
-      </div>
-    `;
-  };
-
-  const openJobModal = (job: Job): void => {
-    const company = job.companyName ?? job.company;
-    const status = job.status ?? "open";
-    const isOpen = status === "open";
-    const requiredQuals = job.requiredQualifications?.length
-      ? job.requiredQualifications
-      : job.requirements;
-    const seenReq = new Set<string>();
-    const combinedRequiredItems: string[] = [];
-    for (const item of [...(job.requiredExperience ?? []), ...(requiredQuals ?? [])]) {
-      const cleaned = item.trim();
-      if (!cleaned) continue;
-      const key = cleaned.toLowerCase();
-      if (!seenReq.has(key)) {
-        seenReq.add(key);
-        combinedRequiredItems.push(cleaned);
-      }
-    }
-    const roleOverviewText = (job.roleOverview || job.summary || "").trim();
-    const companyOverviewText = (job.companyOverview || "").trim();
-    const salaryDisplay = (job.salaryLabel || "").trim();
-    const locationDisplay = (job.location || "").trim();
-    const fallbackSiteImg = getFallbackSiteJobImage(jobSiteImages, 0);
-    const bodyHtml = `
-      <div class="job-modal-hero">
-        ${renderJobMediaHtml(job, "720px", false, fallbackSiteImg)}
-      </div>
-      <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;margin-bottom:0.65rem;">
-        ${isOpen ? renderUrgencyBadge(job.urgency) : renderJobStatusBadge(status)}
-        <span class="meta-line">
-          <strong>${escapeHtml(company)}</strong> &middot;
-          ${escapeHtml(job.employmentType ?? job.type)}
-        </span>
-      </div>
-      ${
-        !isOpen
-          ? `<div class="app-status-note" style="margin-bottom:0.9rem;">
-              <strong>${status === "filled" ? "This position has been filled." : status === "on_hold" ? "This search is currently on hold." : "This position is closed."}</strong>
-              ${status === "filled" && job.filledNote ? ` <span>${escapeHtml(job.filledNote)}</span>` : ""}
-              ${status === "filled" && job.filledAt ? `<span class="meta-line" style="display:block;margin-top:0.2rem;">Filled ${escapeHtml(formatShortDate(new Date(job.filledAt).toISOString().slice(0, 10)))}</span>` : ""}
-            </div>`
-          : ""
-      }
-      ${job.applicationDeadline ? `<p class="meta-line" style="margin-bottom:0.85rem;">Application deadline: <strong>${escapeHtml(job.applicationDeadline)}</strong></p>` : ""}
-
-      ${
-        companyOverviewText
-          ? `<div class="job-modal-section">
-              <h3>Company Overview</h3>
-              <p style="color:var(--text-muted);">${escapeHtml(companyOverviewText)}</p>
-            </div>`
-          : ""
-      }
-
-      ${
-        roleOverviewText
-          ? `<div class="job-modal-section">
-              <h3>Role Overview</h3>
-              <p style="color:var(--text-muted);">${escapeHtml(roleOverviewText)}</p>
-            </div>`
-          : ""
-      }
-
-      ${renderBulletSection("Key Responsibilities", job.responsibilities)}
-      ${renderBulletSection("Required Experience and Qualifications", combinedRequiredItems)}
-      ${renderBulletSection("Preferred Qualifications", job.preferredQualifications)}
-      ${renderBulletSection("Competencies Expected", job.competenciesExpected)}
-
-      ${
-        salaryDisplay
-          ? `<div class="job-modal-section">
-              <h3>Salary</h3>
-              <p class="job-card-salary" style="font-size:1.1rem;margin:0;">
-                ${escapeHtml(salaryDisplay)}
-                ${job.salaryNote ? `<span class="job-salary-note" style="display:block;font-size:0.86rem;">${escapeHtml(job.salaryNote)}</span>` : ""}
-              </p>
-            </div>`
-          : ""
-      }
-
-      ${
-        locationDisplay
-          ? `<div class="job-modal-section">
-              <h3>Location</h3>
-              <p style="color:var(--text-muted);margin:0;">
-                <strong>${escapeHtml(locationDisplay)}</strong>${job.workMode ? ` &middot; ${escapeHtml(job.workMode)}` : ""}
-              </p>
-            </div>`
-          : ""
-      }
-
-      <div class="job-modal-apply">
-        ${
-          isOpen
-            ? `<div class="job-card-btn-group" style="gap:0.75rem;flex-wrap:wrap;">
-                <a href="/candidates?mode=job&jobId=${encodeURIComponent(job.id)}#apply-section" class="btn btn-primary">Apply for This Position &rarr;</a>
-                <a href="${getJobApplicationMailto(job.title)}" class="btn btn-outline" aria-label="${CONTACT_EMAIL_ARIA_LABEL}">Apply by email</a>
-              </div>
-              <p class="form-email-note" style="margin-top:0.85rem;">
-                Prefer email? Write to <a href="${getJobApplicationMailto(job.title)}" aria-label="${CONTACT_EMAIL_ARIA_LABEL}">${CONTACT_EMAIL}</a>.
-                Protected under our <a href="/privacy">Privacy Notice</a>.
-              </p>`
-            : `<div class="job-card-btn-group" style="gap:0.75rem;flex-wrap:wrap;">
-                <button type="button" class="btn btn-outline" disabled aria-disabled="true">${status === "filled" ? "Position filled" : status === "on_hold" ? "Search on hold" : "Position closed"}</button>
-                <a href="/jobs?industry=${encodeURIComponent(job.industry)}" class="btn btn-primary" data-modal-similar="${escapeHtml(job.industry)}">See similar open roles &rarr;</a>
-              </div>
-              <p class="form-email-note" style="margin-top:0.85rem;">
-                Explore similar roles or <a href="/candidates#apply-section">share a confidential profile</a> for upcoming mandates.
-              </p>`
-        }
-      </div>
-    `;
-
-    modal.open(job.title, bodyHtml, (bodyEl) => {
-      initImageFallbacks(bodyEl);
-      initBlurUpImages(bodyEl);
-      bodyEl.querySelector<HTMLAnchorElement>("[data-modal-similar]")?.addEventListener("click", (e) => {
-        const ind = (e.currentTarget as HTMLAnchorElement).dataset.modalSimilar ?? "";
-        if (!ind) return;
-        e.preventDefault();
-        state.industry = ind;
-        showFilled = false;
-        if (industrySelect) industrySelect.value = ind;
-        if (showFilledToggle) showFilledToggle.checked = false;
-        visibleCount = PAGE_SIZE;
-        modal.close();
-        renderList();
-      });
-    });
   };
 
   const renderList = (): void => {
@@ -604,16 +458,6 @@ function renderJobsPage(): void {
     loadMoreWrap.hidden = visibleCount >= matches.length;
     initImageFallbacks(grid);
     initBlurUpImages(grid);
-
-    grid.querySelectorAll<HTMLButtonElement>("[data-open-job]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const jobId = btn.dataset.openJob;
-        const found = liveJobs.find((j) => j.id === jobId);
-        if (found) {
-          openJobModal(found);
-        }
-      });
-    });
 
     grid.querySelectorAll<HTMLAnchorElement>("[data-similar-industry]").forEach((link) => {
       link.addEventListener("click", (e) => {
@@ -686,15 +530,21 @@ function renderJobsPage(): void {
   subscribePublicJobs((items) => {
     liveJobs = items;
     hasLoaded = true;
-    populateLocations();
-    renderList();
-    if (directJobId && !openedDirectJob) {
-      const target = liveJobs.find((j) => j.id === directJobId);
+    // Redirect legacy ?jobId=, ?id=, or ?slug= links straight to /jobs/{slug}
+    if (legacyJobRef && !redirectedLegacy) {
+      const target = liveJobs.find(
+        (j) =>
+          j.id.toLowerCase() === legacyJobRef.toLowerCase() ||
+          getJobSlug(j).toLowerCase() === legacyJobRef.toLowerCase(),
+      );
       if (target) {
-        openedDirectJob = true;
-        openJobModal(target);
+        redirectedLegacy = true;
+        window.location.replace(`/jobs/${encodeURIComponent(getJobSlug(target))}`);
+        return;
       }
     }
+    populateLocations();
+    renderList();
   });
 
   subscribeSiteImages((images) => {
@@ -709,11 +559,14 @@ function renderJobsPage(): void {
   subscribePlacements((items) => {
     livePlacements = items;
     if (tickerHost) {
-      tickerHost.innerHTML = renderLiveTickerHtml(
-        getMergedTickerItems(livePlacements),
-        tickerBg.id,
+      updateLiveTickerItems(
+        tickerHost,
+        livePlacements.slice(0, 6).map((p) => ({
+          label: "New Placement",
+          detail: `${p.role} at ${p.company}${p.location ? ` · ${p.location}` : ""}`,
+          timeAgo: p.placedDate || "Recent",
+        })),
       );
-      initImageFallbacks(tickerHost);
     }
   });
 }

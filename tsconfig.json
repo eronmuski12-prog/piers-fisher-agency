@@ -14,5 +14,5 @@
     "skipLibCheck": true
   },
   "include": ["src"],
-  "exclude": ["node_modules", "dist", "src/utils/logic.test.ts"]
+  "exclude": ["node_modules", "dist", "src/utils/logic.test.ts", "src/lib/job-parser.test.ts"]
 }

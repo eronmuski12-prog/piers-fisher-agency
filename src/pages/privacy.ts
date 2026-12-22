@@ -5,11 +5,7 @@ import { mountFooter } from "../components/footer";
 import { mountHeader } from "../components/header";
 import { initPreloader } from "../components/preloader";
 import { initReveal } from "../components/reveal";
-import {
-  CONTACT_EMAIL,
-  CONTACT_EMAIL_ARIA_LABEL,
-  CONTACT_MAILTO,
-} from "../data/contact";
+import { CONTACT_PAGE_PATH } from "../data/contact";
 import { createImagePicker, renderImageHtml } from "../data/images";
 import { onReady, qs } from "../utils/dom";
 
@@ -93,17 +89,17 @@ function renderPrivacyPage(): void {
           <p>
             We retain candidate and inquiry records only as long as necessary to fulfill recruiting
             purposes, respond to inquiries, or satisfy legal obligations. You may request access to,
-            correction of, or permanent deletion of your personal data and resume at any time by
-            emailing <a href="${CONTACT_MAILTO}" class="email-inline-link" aria-label="${CONTACT_EMAIL_ARIA_LABEL}">${CONTACT_EMAIL}</a>
-            with the subject line <em>&ldquo;Data Deletion Request&rdquo;</em> and your reference
-            number (if available). We process verified deletion requests promptly and confirm once
-            completed.
+            correction of, or permanent deletion of your personal data and resume at any time through
+            our <a href="${CONTACT_PAGE_PATH}?subject=Data+or+privacy+request" class="email-inline-link">contact form</a>
+            by selecting the subject <em>&ldquo;Data or privacy request&rdquo;</em> and including your
+            reference number (if available). We process verified deletion requests promptly and
+            confirm once completed.
           </p>
 
           <h2>6. Contact us</h2>
           <p>
             Piers Fisher Agency LLC &middot; 450 Park Avenue, Suite 1800, New York, NY 10022<br />
-            Email: <a href="${CONTACT_MAILTO}" class="email-inline-link" aria-label="${CONTACT_EMAIL_ARIA_LABEL}">${CONTACT_EMAIL}</a>
+            Inquiries: <a href="${CONTACT_PAGE_PATH}" class="email-inline-link">Send us a message</a>
           </p>
         </article>
       </div>

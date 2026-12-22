@@ -1,11 +1,48 @@
 import type { Job } from "../types";
 
 /**
+ * Produces a lowercase, hyphenated URL slug from job title and company name.
+ * Deduplicates against existingSlugs using -2, -3, etc.
+ */
+export function generateJobSlug(
+  title: string,
+  company: string,
+  existingSlugs: Iterable<string> = [],
+): string {
+  const raw = `${title} ${company}`
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/&/g, " and ")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 120)
+    .replace(/-+$/g, "");
+  const base = raw || "open-role";
+  const taken = new Set(Array.from(existingSlugs, (s) => s.toLowerCase()));
+  if (!taken.has(base)) {
+    return base;
+  }
+  let counter = 2;
+  while (taken.has(`${base}-${counter}`)) {
+    counter += 1;
+  }
+  return `${base}-${counter}`;
+}
+
+export function getJobSlug(job: Pick<Job, "id" | "slug" | "title" | "company" | "companyName">): string {
+  if (job.slug && job.slug.trim()) {
+    return job.slug.trim();
+  }
+  return generateJobSlug(job.title, job.companyName || job.company || job.id);
+}
+
+/**
  * Additional non-sample European life-science and biotech mandates.
  * Shared with scripts/seed-jobs.ts (`seedExtraJobs`) so fixed document IDs,
  * exact copy, and salaries stay synchronized.
  */
-export const extraJobs: readonly Job[] = [
+const extraJobsRaw: readonly Job[] = [
   {
     id: "solid-io-c-level-operator",
     title: "C-Level Operator in Life Science",
@@ -141,7 +178,26 @@ export const extraJobs: readonly Job[] = [
   },
 ];
 
-export const jobs: readonly Job[] = [
+function attachSlugs(items: readonly Job[], taken: Set<string>): Job[] {
+  return items.map((item) => {
+    const slug = item.slug && item.slug.trim()
+      ? item.slug.trim()
+      : generateJobSlug(item.title, item.companyName || item.company, taken);
+    taken.add(slug);
+    return {
+      ...item,
+      slug,
+      companyName: item.companyName ?? item.company,
+      salaryDisplay: item.salaryDisplay ?? item.salaryLabel,
+      roleOverview: item.roleOverview ?? item.summary,
+    };
+  });
+}
+
+const initialSlugSet = new Set<string>();
+export const extraJobs: readonly Job[] = attachSlugs(extraJobsRaw, initialSlugSet);
+
+const jobsRaw: readonly Job[] = [
   {
     id: "pf-101",
     title: "Chief Financial Officer",
@@ -562,8 +618,23 @@ export const jobs: readonly Job[] = [
       "Nine-month engagement with potential extension into a permanent leadership seat.",
     ],
   },
+];
+
+export const jobs: readonly Job[] = [
+  ...attachSlugs(jobsRaw, initialSlugSet),
   ...extraJobs,
 ];
+
+export function findLocalJobBySlugOrId(slugOrId: string): Job | undefined {
+  const target = slugOrId.trim().toLowerCase();
+  if (!target) return undefined;
+  return jobs.find(
+    (j) =>
+      (j.slug && j.slug.toLowerCase() === target) ||
+      j.id.toLowerCase() === target ||
+      getJobSlug(j).toLowerCase() === target,
+  );
+}
 
 export const usIndustries: readonly string[] = Array.from(
   new Set(jobs.filter((job) => job.region === "US").map((job) => job.industry)),

@@ -9,18 +9,12 @@ import {
   renderLiveTickerHtml,
   renderMosaicWallHtml,
   renderPhotoMarqueeHtml,
+  updateLiveTickerItems,
 } from "../components/dynamic-media";
 import { mountFooter } from "../components/footer";
 import { mountHeader } from "../components/header";
 import { initPreloader } from "../components/preloader";
 import { initParallax, initReveal } from "../components/reveal";
-import {
-  CONTACT_EMAIL_ARIA_LABEL,
-  CONTACT_MAILTO,
-  CONTACT_PHONE_ARIA_LABEL,
-  CONTACT_PHONE_DISPLAY,
-  CONTACT_PHONE_HREF,
-} from "../data/contact";
 import { services } from "../data/faqs";
 import {
   createImagePicker,
@@ -343,8 +337,6 @@ function renderHomePage(): void {
         </p>
         <div class="hero-ctas">
           <a href="/contact" class="btn btn-gold">Speak With a Partner</a>
-          <a href="${CONTACT_PHONE_HREF}" class="btn btn-outline-light" aria-label="${CONTACT_PHONE_ARIA_LABEL}">${CONTACT_PHONE_DISPLAY}</a>
-          <a href="${CONTACT_MAILTO}" class="btn btn-outline-light" aria-label="${CONTACT_EMAIL_ARIA_LABEL}">Email us</a>
           <a href="/jobs" class="btn btn-outline-light">View Open Roles</a>
         </div>
       </div>
@@ -451,9 +443,13 @@ function renderHomePage(): void {
   if (tickerHost) {
     subscribePlacements((placements) => {
       if (placements.length > 0) {
-        tickerHost.innerHTML = renderLiveTickerHtml(
-          getMergedTickerItems(placements),
-          tickerBg.id,
+        updateLiveTickerItems(
+          tickerHost,
+          placements.slice(0, 6).map((p) => ({
+            label: "New Placement",
+            detail: `${p.role} at ${p.company}${p.location ? ` · ${p.location}` : ""}`,
+            timeAgo: p.placedDate || "Recent",
+          })),
         );
       }
     });

@@ -1,11 +1,14 @@
-import { signInWithEmailAndPassword, signInWithPopup, signOut } from "firebase/auth";
+import {
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signOut,
+} from "firebase/auth";
 import {
   auth,
   getReadableFirebaseError,
-  googleProvider,
   isFirebaseConfigured,
 } from "../lib/firebase";
-import { verifyAdminAccess } from "../lib/firestore-service";
+import { logAuditEvent, verifyAdminAccess } from "../lib/firestore-service";
 import { escapeHtml } from "../utils/dom";
 
 const ADMIN_MODAL_ID = "pf-admin-auth-modal";
@@ -13,6 +16,9 @@ const INACTIVITY_TIMEOUT_MS = 30 * 60 * 1000;
 
 let modalEl: HTMLElement | null = null;
 let keydownBound = false;
+let failedAttempts = 0;
+let lockedUntilMs = 0;
+let lockoutTimer = 0;
 
 function ensureModal(): HTMLElement {
   if (modalEl) {
@@ -30,45 +36,72 @@ function ensureModal(): HTMLElement {
   wrap.innerHTML = `
     <div class="modal-dialog admin-auth-dialog">
       <div class="modal-header">
-        <h2 id="admin-auth-title" class="modal-title">Partner Console Sign In</h2>
+        <h2 id="admin-auth-title" class="modal-title">Team Console Sign In</h2>
         <button type="button" class="modal-close" data-admin-close aria-label="Close sign in modal">&times;</button>
       </div>
       <div class="modal-body">
         ${
           !isFirebaseConfigured
             ? `<div class="form-status is-error" role="alert" style="margin-bottom:1rem;">
-                Firebase is not configured yet. Complete setup to enable partner sign-in.
+                Authentication is unavailable right now. Complete Firebase setup to enable team sign-in.
               </div>`
             : ""
         }
-        <button type="button" class="btn btn-primary btn-full" id="admin-google-signin" style="display:inline-flex;align-items:center;justify-content:center;gap:0.6rem;">
-          <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
-            <path fill="currentColor" d="M21.8 10.23H12v3.94h5.61c-.24 1.3-1.54 3.81-5.61 3.81-3.38 0-6.13-2.8-6.13-6.25S8.62 5.48 12 5.48c1.92 0 3.21.82 3.95 1.52l2.69-2.59C16.91 2.8 14.68 1.8 12 1.8 6.48 1.8 2 6.28 2 11.73s4.48 9.93 10 9.93c5.77 0 9.6-4.05 9.6-9.76 0-.66-.07-1.15-.16-1.67z"/>
-          </svg>
-          <span>Continue with Google</span>
-        </button>
+        <form id="pf-admin-login-form" novalidate>
+          <div class="form-field">
+            <label for="admin-login-email" class="form-label">Email address</label>
+            <input id="admin-login-email" name="email" type="email" class="form-input" autocomplete="username" required />
+          </div>
+          <div class="form-field" style="margin-top:0.85rem;">
+            <label for="admin-login-password" class="form-label">Password</label>
+            <div style="position:relative;display:flex;align-items:center;">
+              <input id="admin-login-password" name="password" type="password" class="form-input" autocomplete="current-password" required style="padding-right:4.25rem;" />
+              <button type="button" id="admin-toggle-password" class="btn btn-outline btn-sm" aria-label="Show password" aria-pressed="false" style="position:absolute;right:0.35rem;padding:0.25rem 0.55rem;min-height:auto;font-size:0.75rem;">
+                Show
+              </button>
+            </div>
+          </div>
 
-        <div id="admin-login-error" class="form-status is-error" role="alert" style="margin-top:0.95rem;" hidden></div>
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-top:0.65rem;gap:0.75rem;">
+            <button type="button" id="admin-forgot-password" style="background:none;border:0;padding:0;color:var(--accent);font-size:0.84rem;text-decoration:underline;cursor:pointer;">
+              Forgot password?
+            </button>
+          </div>
 
-        <details style="margin-top:1.15rem;border-top:1px solid var(--border);padding-top:0.85rem;">
-          <summary style="cursor:pointer;font-size:0.84rem;color:var(--text-muted);user-select:none;">
-            Use email &amp; password instead
-          </summary>
-          <form id="pf-admin-login-form" novalidate style="margin-top:0.9rem;">
-            <div class="form-field">
-              <label for="admin-login-email" class="form-label">Email address</label>
-              <input id="admin-login-email" name="email" type="email" class="form-input" autocomplete="username" required />
+          <div id="admin-login-error" class="form-status is-error" role="alert" style="margin-top:0.9rem;" hidden></div>
+          <div id="admin-login-status" class="form-status is-success" role="status" aria-live="polite" style="margin-top:0.9rem;" hidden></div>
+
+          <div style="display:flex;gap:0.65rem;margin-top:1.15rem;justify-content:flex-end;">
+            <button type="button" class="btn btn-outline btn-sm" data-admin-close>Cancel</button>
+            <button type="submit" class="btn btn-primary btn-sm" id="admin-login-submit">Sign in</button>
+          </div>
+        </form>
+        <div id="admin-not-team-panel" hidden>
+          <div class="form-status is-error" role="alert" style="margin-bottom:0.9rem;">
+            Access denied — your account is not active on the team yet.
+          </div>
+          <p style="font-size:0.88rem;color:var(--text-muted);margin:0 0 0.85rem;">
+            Share the details below with a team owner to get access. For security, you have been signed out.
+          </p>
+          <div style="padding:0.8rem 0.95rem;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg-alt);display:grid;gap:0.55rem;font-size:0.86rem;">
+            <div>
+              <div style="font-size:0.72rem;text-transform:uppercase;letter-spacing:0.06em;color:var(--text-muted);font-weight:600;">Email</div>
+              <div id="admin-denied-email" style="word-break:break-all;font-weight:600;"></div>
             </div>
-            <div class="form-field" style="margin-top:0.85rem;">
-              <label for="admin-login-password" class="form-label">Password</label>
-              <input id="admin-login-password" name="password" type="password" class="form-input" autocomplete="current-password" required />
+            <div>
+              <div style="font-size:0.72rem;text-transform:uppercase;letter-spacing:0.06em;color:var(--text-muted);font-weight:600;">UID</div>
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:0.5rem;flex-wrap:wrap;">
+                <code id="admin-denied-uid" style="word-break:break-all;font-size:0.8rem;"></code>
+                <button type="button" class="btn btn-outline btn-sm" id="admin-copy-uid-btn" aria-label="Copy UID">Copy</button>
+              </div>
             </div>
-            <div style="display:flex;gap:0.65rem;margin-top:1.1rem;justify-content:flex-end;">
-              <button type="button" class="btn btn-outline btn-sm" data-admin-close>Cancel</button>
-              <button type="submit" class="btn btn-outline btn-sm" id="admin-login-submit">Sign In</button>
-            </div>
-          </form>
-        </details>
+          </div>
+          <span id="admin-copy-uid-live" class="sr-only" aria-live="polite"></span>
+          <div style="display:flex;gap:0.65rem;margin-top:1.1rem;justify-content:flex-end;">
+            <button type="button" class="btn btn-outline btn-sm" id="admin-back-to-login">Try another account</button>
+            <button type="button" class="btn btn-primary btn-sm" data-admin-close>Close</button>
+          </div>
+        </div>
       </div>
     </div>
   `;
@@ -76,20 +109,105 @@ function ensureModal(): HTMLElement {
   document.body.appendChild(wrap);
   modalEl = wrap;
 
+  const errorBox = wrap.querySelector<HTMLElement>("#admin-login-error");
+  const statusBox = wrap.querySelector<HTMLElement>("#admin-login-status");
+  const form = wrap.querySelector<HTMLFormElement>("#pf-admin-login-form");
+  const emailInput = wrap.querySelector<HTMLInputElement>("#admin-login-email");
+  const passwordInput = wrap.querySelector<HTMLInputElement>("#admin-login-password");
+  const togglePwdBtn = wrap.querySelector<HTMLButtonElement>("#admin-toggle-password");
+  const forgotBtn = wrap.querySelector<HTMLButtonElement>("#admin-forgot-password");
+  const submitBtn = wrap.querySelector<HTMLButtonElement>("#admin-login-submit");
+  const notTeamPanel = wrap.querySelector<HTMLElement>("#admin-not-team-panel");
+  const deniedEmailEl = wrap.querySelector<HTMLElement>("#admin-denied-email");
+  const deniedUidEl = wrap.querySelector<HTMLElement>("#admin-denied-uid");
+  const copyUidBtn = wrap.querySelector<HTMLButtonElement>("#admin-copy-uid-btn");
+  const copyUidLive = wrap.querySelector<HTMLElement>("#admin-copy-uid-live");
+  const backToLoginBtn = wrap.querySelector<HTMLButtonElement>("#admin-back-to-login");
+  let lastDeniedUid = "";
+
+  const clearNotices = (): void => {
+    if (errorBox) {
+      errorBox.hidden = true;
+      errorBox.textContent = "";
+    }
+    if (statusBox) {
+      statusBox.hidden = true;
+      statusBox.textContent = "";
+    }
+  };
+
+  const showError = (msg: string): void => {
+    if (statusBox) {
+      statusBox.hidden = true;
+      statusBox.textContent = "";
+    }
+    if (errorBox) {
+      errorBox.hidden = false;
+      errorBox.innerHTML = escapeHtml(msg);
+    }
+  };
+
+  const showStatus = (msg: string): void => {
+    if (errorBox) {
+      errorBox.hidden = true;
+      errorBox.textContent = "";
+    }
+    if (statusBox) {
+      statusBox.hidden = false;
+      statusBox.textContent = msg;
+    }
+  };
+
+  const showLoginForm = (): void => {
+    if (notTeamPanel) notTeamPanel.hidden = true;
+    if (form) form.hidden = false;
+  };
+
+  const showNotOnTeam = (email: string, uid: string): void => {
+    lastDeniedUid = uid;
+    if (deniedEmailEl) deniedEmailEl.textContent = email || "Not provided";
+    if (deniedUidEl) deniedUidEl.textContent = uid;
+    if (copyUidBtn) copyUidBtn.textContent = "Copy";
+    if (form) form.hidden = true;
+    if (notTeamPanel) notTeamPanel.hidden = false;
+  };
+
   const close = (): void => {
     if (!modalEl || modalEl.hidden) return;
     modalEl.classList.remove("is-open");
     document.body.classList.remove("nav-locked");
-    const errEl = modalEl.querySelector<HTMLElement>("#admin-login-error");
-    if (errEl) {
-      errEl.hidden = true;
-      errEl.textContent = "";
-    }
+    clearNotices();
+    showLoginForm();
     window.setTimeout(() => {
       if (modalEl) {
         modalEl.hidden = true;
       }
     }, 180);
+  };
+
+  const syncLockoutUi = (): void => {
+    if (!submitBtn) return;
+    const remainingMs = lockedUntilMs - Date.now();
+    if (remainingMs <= 0) {
+      window.clearInterval(lockoutTimer);
+      lockoutTimer = 0;
+      submitBtn.disabled = false;
+      submitBtn.textContent = "Sign in";
+      return;
+    }
+    const secs = Math.ceil(remainingMs / 1000);
+    submitBtn.disabled = true;
+    submitBtn.textContent = `Wait ${secs}s...`;
+  };
+
+  const applyFailureDelay = (): void => {
+    failedAttempts += 1;
+    if (failedAttempts < 3) return;
+    const delaySecs = Math.min(30, 3 * (failedAttempts - 2));
+    lockedUntilMs = Date.now() + delaySecs * 1000;
+    syncLockoutUi();
+    window.clearInterval(lockoutTimer);
+    lockoutTimer = window.setInterval(syncLockoutUi, 250);
   };
 
   wrap.addEventListener("click", (event) => {
@@ -111,67 +229,92 @@ function ensureModal(): HTMLElement {
     });
   }
 
-  const googleBtn = wrap.querySelector<HTMLButtonElement>("#admin-google-signin");
-  const form = wrap.querySelector<HTMLFormElement>("#pf-admin-login-form");
-  const emailInput = wrap.querySelector<HTMLInputElement>("#admin-login-email");
-  const passwordInput = wrap.querySelector<HTMLInputElement>("#admin-login-password");
-  const errorBox = wrap.querySelector<HTMLElement>("#admin-login-error");
-  const submitBtn = wrap.querySelector<HTMLButtonElement>("#admin-login-submit");
+  togglePwdBtn?.addEventListener("click", () => {
+    if (!passwordInput || !togglePwdBtn) return;
+    const showing = passwordInput.type === "text";
+    passwordInput.type = showing ? "password" : "text";
+    togglePwdBtn.textContent = showing ? "Show" : "Hide";
+    togglePwdBtn.setAttribute("aria-label", showing ? "Show password" : "Hide password");
+    togglePwdBtn.setAttribute("aria-pressed", showing ? "false" : "true");
+  });
 
-  googleBtn?.addEventListener("click", async () => {
-    if (!errorBox) return;
-    errorBox.hidden = true;
-    errorBox.textContent = "";
+  backToLoginBtn?.addEventListener("click", () => {
+    clearNotices();
+    showLoginForm();
+    emailInput?.focus();
+  });
 
-    if (!isFirebaseConfigured || !auth) {
-      errorBox.hidden = false;
-      errorBox.textContent = getReadableFirebaseError(null);
+  copyUidBtn?.addEventListener("click", async () => {
+    if (!lastDeniedUid) return;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(lastDeniedUid);
+      } else {
+        const ta = document.createElement("textarea");
+        ta.value = lastDeniedUid;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+      }
+      copyUidBtn.textContent = "Copied";
+      if (copyUidLive) copyUidLive.textContent = "UID copied";
+      window.setTimeout(() => {
+        copyUidBtn.textContent = "Copy";
+      }, 2000);
+    } catch {
+      copyUidBtn.textContent = "Copy failed";
+    }
+  });
+
+  forgotBtn?.addEventListener("click", async () => {
+    clearNotices();
+    if (!emailInput || !forgotBtn) return;
+    const email = emailInput.value.trim();
+    if (!email) {
+      showError("Enter your email address above, then click Forgot password.");
+      emailInput.focus();
       return;
     }
-
-    googleBtn.disabled = true;
-    const labelSpan = googleBtn.querySelector("span");
-    if (labelSpan) labelSpan.textContent = "Signing in...";
-
+    if (!isFirebaseConfigured || !auth) {
+      showError(getReadableFirebaseError(null));
+      return;
+    }
+    forgotBtn.disabled = true;
     try {
-      const cred = await signInWithPopup(auth, googleProvider);
-      const isAdmin = await verifyAdminAccess(cred.user);
-      if (!isAdmin) {
-        await signOut(auth);
-        errorBox.hidden = false;
-        errorBox.textContent = "Access denied";
-        return;
-      }
-      window.location.assign("/admin");
+      await sendPasswordResetEmail(auth, email);
+      showStatus("Password reset email sent. Check your inbox for further instructions.");
     } catch (err) {
-      errorBox.hidden = false;
-      errorBox.innerHTML = escapeHtml(getReadableFirebaseError(err));
+      showError(getReadableFirebaseError(err));
     } finally {
-      googleBtn.disabled = false;
-      if (labelSpan) labelSpan.textContent = "Continue with Google";
+      forgotBtn.disabled = false;
     }
   });
 
   form?.addEventListener("submit", async (event) => {
     event.preventDefault();
-    if (!errorBox || !submitBtn || !emailInput || !passwordInput) {
+    if (!submitBtn || !emailInput || !passwordInput) {
       return;
     }
+    if (Date.now() < lockedUntilMs) {
+      syncLockoutUi();
+      return;
+    }
+
     const email = emailInput.value.trim();
     const password = passwordInput.value;
-
-    errorBox.hidden = true;
-    errorBox.textContent = "";
+    clearNotices();
 
     if (!email || !password) {
-      errorBox.hidden = false;
-      errorBox.textContent = "Enter both your email address and password.";
+      showError("Enter both your email address and password.");
       return;
     }
 
     if (!isFirebaseConfigured || !auth) {
-      errorBox.hidden = false;
-      errorBox.textContent = getReadableFirebaseError(null);
+      showError(getReadableFirebaseError(null));
       return;
     }
 
@@ -180,20 +323,36 @@ function ensureModal(): HTMLElement {
 
     try {
       const cred = await signInWithEmailAndPassword(auth, email, password);
-      const isAdmin = await verifyAdminAccess(cred.user);
-      if (!isAdmin) {
+      const member = await verifyAdminAccess(cred.user);
+      if (!member) {
+        const deniedEmail = cred.user.email ?? email;
+        const deniedUid = cred.user.uid;
         await signOut(auth);
-        errorBox.hidden = false;
-        errorBox.textContent = "Access denied";
+        applyFailureDelay();
+        showNotOnTeam(deniedEmail, deniedUid);
         return;
       }
+      failedAttempts = 0;
+      lockedUntilMs = 0;
+      await logAuditEvent({
+        actor: cred.user,
+        actorName: member.name,
+        action: "Signed in",
+        entityType: "team",
+        entityId: cred.user.uid,
+        entityLabel: `${member.name} (${member.email})`,
+      });
       window.location.assign("/admin");
     } catch (err) {
-      errorBox.hidden = false;
-      errorBox.innerHTML = escapeHtml(getReadableFirebaseError(err));
+      applyFailureDelay();
+      showError(getReadableFirebaseError(err));
     } finally {
-      submitBtn.disabled = false;
-      submitBtn.textContent = "Sign In";
+      if (Date.now() >= lockedUntilMs) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = "Sign in";
+      } else {
+        syncLockoutUi();
+      }
     }
   });
 
@@ -204,10 +363,10 @@ export function openAdminAuthModal(): void {
   const modal = ensureModal();
   modal.hidden = false;
   document.body.classList.add("nav-locked");
-  const googleBtn = modal.querySelector<HTMLButtonElement>("#admin-google-signin");
+  const emailInput = modal.querySelector<HTMLInputElement>("#admin-login-email");
   window.requestAnimationFrame(() => {
     modal.classList.add("is-open");
-    googleBtn?.focus();
+    emailInput?.focus();
   });
 }
 

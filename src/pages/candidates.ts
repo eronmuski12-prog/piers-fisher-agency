@@ -13,14 +13,6 @@ import { mountHeader } from "../components/header";
 import { mountJobSeekerForm } from "../components/job-seeker-form";
 import { initPreloader } from "../components/preloader";
 import { initParallax, initReveal } from "../components/reveal";
-import {
-  CONTACT_EMAIL,
-  CONTACT_EMAIL_ARIA_LABEL,
-  CONTACT_MAILTO,
-  CONTACT_PHONE_ARIA_LABEL,
-  CONTACT_PHONE_DISPLAY,
-  CONTACT_PHONE_HREF,
-} from "../data/contact";
 import { interviewTips } from "../data/faqs";
 import { createImagePicker, getImage, renderImageHtml } from "../data/images";
 import { careerAdviceCards } from "../data/posts";
@@ -150,8 +142,7 @@ function renderCandidatesPage(): void {
             <h3 style="font-size:1.2rem;margin-bottom:0.45rem;" data-path-heading></h3>
             <p style="font-size:0.9rem;color:var(--text-muted);margin-bottom:0.85rem;" data-path-copy></p>
             <p class="form-email-note" style="text-align:left;margin-top:0.5rem;">
-              Prefer to call? <a href="${CONTACT_PHONE_HREF}" aria-label="${CONTACT_PHONE_ARIA_LABEL}">${CONTACT_PHONE_DISPLAY}</a>.
-              Resume optional — or email it to <a href="${CONTACT_MAILTO}" aria-label="${CONTACT_EMAIL_ARIA_LABEL}">${CONTACT_EMAIL}</a>.
+              You can attach your resume directly inside the form (PDF, DOC, or DOCX, up to 5 MB).
             </p>
             <p class="form-email-note" style="text-align:left;margin-top:0.4rem;">
               Protected under our <a href="/privacy">Privacy Notice</a>.

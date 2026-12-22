@@ -1,4 +1,5 @@
 import "../styles/main.css";
+import type { UploadTask } from "firebase/storage";
 import { initBackToTop } from "../components/back-to-top";
 import { initCookieBanner } from "../components/cookie-banner";
 import { initDynamicMedia, renderPhotoMarqueeHtml } from "../components/dynamic-media";
@@ -10,14 +11,7 @@ import {
   renderReviewCardHtml,
   renderReviewSummaryHtml,
 } from "../components/reviews-ui";
-import {
-  CONTACT_EMAIL,
-  CONTACT_EMAIL_ARIA_LABEL,
-  CONTACT_MAILTO,
-  CONTACT_PHONE_ARIA_LABEL,
-  CONTACT_PHONE_DISPLAY,
-  CONTACT_PHONE_HREF,
-} from "../data/contact";
+import { CONTACT_PAGE_PATH } from "../data/contact";
 import { createImagePicker, renderImageHtml } from "../data/images";
 import {
   filterAndSortReviews,
@@ -41,11 +35,15 @@ import type { Review, ReviewDisplayPref, ReviewType } from "../types";
 import { escapeHtml, onReady, qs } from "../utils/dom";
 import { getQueryParam, updateQueryParams } from "../utils/query";
 import { renderHoneypotFieldHtml } from "../utils/security";
+import {
+  formatFileSize,
+  prepareImageForUpload,
+  validateImageFileBytes,
+} from "../utils/validation";
 
 const PAGE_SIZE = 12;
 const RATE_LIMIT_KEY = "pfa_review_last_submit";
 const RATE_LIMIT_MS = 60_000;
-const ALLOWED_PHOTO_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 
 function parseReviewFiltersFromUrl(): ReviewFilterState {
   const rawType = getQueryParam("type");
@@ -72,49 +70,6 @@ function parseReviewFiltersFromUrl(): ReviewFilterState {
     rating,
     sort,
   };
-}
-
-function cropImageToSquareBlob(file: File, size = 400): Promise<{ blob: Blob; previewUrl: string }> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error("Could not read that image file."));
-    reader.onload = () => {
-      const img = new Image();
-      img.onerror = () => reject(new Error("That image could not be decoded. Try a JPG, PNG, or WebP file."));
-      img.onload = () => {
-        const minSide = Math.min(img.naturalWidth || img.width, img.naturalHeight || img.height);
-        if (minSide <= 0) {
-          reject(new Error("Invalid image dimensions."));
-          return;
-        }
-        const sx = Math.round(((img.naturalWidth || img.width) - minSide) / 2);
-        const sy = Math.round(((img.naturalHeight || img.height) - minSide) / 2);
-        const canvas = document.createElement("canvas");
-        canvas.width = size;
-        canvas.height = size;
-        const ctx = canvas.getContext("2d");
-        if (!ctx) {
-          reject(new Error("Canvas cropping is unavailable in this browser."));
-          return;
-        }
-        ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
-        const outputType = file.type === "image/png" ? "image/png" : "image/jpeg";
-        canvas.toBlob(
-          (blob) => {
-            if (!blob) {
-              reject(new Error("Could not prepare cropped image."));
-              return;
-            }
-            resolve({ blob, previewUrl: canvas.toDataURL(outputType, 0.88) });
-          },
-          outputType,
-          0.88,
-        );
-      };
-      img.src = String(reader.result);
-    };
-    reader.readAsDataURL(file);
-  });
 }
 
 function renderReviewsPage(): void {
@@ -293,8 +248,7 @@ function renderReviewsPage(): void {
         <h2 class="parallax-title">Every review submitted here is read by our partners before publication.</h2>
         <div class="hero-ctas" style="justify-content:center;margin-top:0.5rem;">
           <a href="#write-review-section" class="btn btn-gold" data-scroll-to="write-review-section">Write a review</a>
-          <a href="${CONTACT_PHONE_HREF}" class="btn btn-outline-light" aria-label="${CONTACT_PHONE_ARIA_LABEL}">${CONTACT_PHONE_DISPLAY}</a>
-          <a href="${CONTACT_MAILTO}" class="btn btn-outline-light" aria-label="${CONTACT_EMAIL_ARIA_LABEL}">Email us</a>
+          <a href="${CONTACT_PAGE_PATH}" class="btn btn-outline-light">Contact us</a>
         </div>
       </div>
     </section>
@@ -315,8 +269,7 @@ function renderReviewsPage(): void {
               })}
             </div>
             <p class="meta-line">
-              Questions? Call <a href="${CONTACT_PHONE_HREF}" aria-label="${CONTACT_PHONE_ARIA_LABEL}">${CONTACT_PHONE_DISPLAY}</a>
-              or write to <a href="${CONTACT_MAILTO}" class="email-inline-link" aria-label="${CONTACT_EMAIL_ARIA_LABEL}">${CONTACT_EMAIL}</a>.
+              Questions? Reach us through our <a href="${CONTACT_PAGE_PATH}" class="email-inline-link">contact form</a>.
             </p>
           </div>
 
@@ -471,8 +424,8 @@ function renderReviewsPage(): void {
         <div class="empty-state" style="padding-block:2.5rem;">
           <h3 style="font-size:1.35rem;">New review submissions are currently paused</h3>
           <p style="color:var(--text-muted);max-width:44ch;">
-            Thank you for thinking of us. You are always welcome to reach out directly at
-            <a href="${CONTACT_MAILTO}" class="email-inline-link" aria-label="${CONTACT_EMAIL_ARIA_LABEL}">${CONTACT_EMAIL}</a>.
+            Thank you for thinking of us. You are always welcome to reach out through our
+            <a href="${CONTACT_PAGE_PATH}" class="email-inline-link">contact form</a>.
           </p>
         </div>`;
       return;
@@ -559,19 +512,22 @@ function renderReviewsPage(): void {
         </div>
 
         <div class="form-field" style="margin-top:1rem;">
-          <label class="form-label" for="rev-f-photo">Your photo (optional &middot; JPG, PNG, or WebP, max 3 MB)</label>
+          <label class="form-label" for="rev-f-photo">Your photo (optional &middot; JPG, PNG, or WebP, max 5 MB)</label>
           <div class="review-photo-dropzone" data-photo-dropzone>
             <input id="rev-f-photo" type="file" accept="image/jpeg,image/png,image/webp" class="sr-only" />
             <div data-photo-empty-state class="review-photo-empty">
               <p>Drag and drop a photo here, or <label for="rev-f-photo" class="review-photo-browse">choose a file</label>.</p>
-              <span class="meta-line">Photos are automatically cropped to a square. If skipped, we show your initials.</span>
+              <span class="meta-line">Photos are automatically resized and cropped to a square with location metadata removed. If skipped, we show your initials.</span>
             </div>
             <div data-photo-preview-state class="review-photo-preview" hidden>
               <img data-photo-preview-img alt="Cropped reviewer photo preview" width="80" height="80" />
               <div class="review-photo-preview-meta">
                 <strong data-photo-preview-name></strong>
-                <span class="meta-line">Cropped square preview</span>
-                <button type="button" class="btn btn-outline btn-xs" data-photo-remove>Remove photo</button>
+                <span class="meta-line" data-photo-preview-size>Cropped square preview</span>
+                <div style="display:flex;gap:0.45rem;flex-wrap:wrap;">
+                  <button type="button" class="btn btn-outline btn-xs" data-photo-cancel hidden>Cancel</button>
+                  <button type="button" class="btn btn-outline btn-xs" data-photo-remove>Remove photo</button>
+                </div>
               </div>
             </div>
             <div class="review-upload-progress" data-upload-progress-wrap hidden>
@@ -623,9 +579,12 @@ function renderReviewsPage(): void {
     const photoPreviewWrap = qs<HTMLElement>("[data-photo-preview-state]", form);
     const photoPreviewImg = qs<HTMLImageElement>("[data-photo-preview-img]", form);
     const photoPreviewName = qs<HTMLElement>("[data-photo-preview-name]", form);
+    const photoPreviewSize = qs<HTMLElement>("[data-photo-preview-size]", form);
+    const photoCancelBtn = qs<HTMLButtonElement>("[data-photo-cancel]", form);
     const photoRemoveBtn = qs<HTMLButtonElement>("[data-photo-remove]", form);
     const progressWrap = qs<HTMLElement>("[data-upload-progress-wrap]", form);
     const progressBar = qs<HTMLElement>("[data-upload-progress-bar]", form);
+    let activePhotoTask: UploadTask | null = null;
 
     const setFieldError = (field: string, message: string): void => {
       const el = form.querySelector<HTMLElement>(`[data-error-for="${field}"]`);
@@ -709,12 +668,15 @@ function renderReviewsPage(): void {
     });
 
     const resetPhoto = (): void => {
+      activePhotoTask = null;
       selectedPhotoBlob = null;
       selectedPhotoName = "";
       selectedPhotoPreview = "";
       if (fileInput) fileInput.value = "";
       if (photoEmpty) photoEmpty.hidden = false;
       if (photoPreviewWrap) photoPreviewWrap.hidden = true;
+      if (photoCancelBtn) photoCancelBtn.hidden = true;
+      if (photoRemoveBtn) photoRemoveBtn.hidden = false;
       if (progressWrap) progressWrap.hidden = true;
       if (progressBar) progressBar.style.width = "0%";
       setFieldError("photo", "");
@@ -723,21 +685,23 @@ function renderReviewsPage(): void {
     const handlePhotoFile = async (file: File | undefined): Promise<void> => {
       if (!file) return;
       setFieldError("photo", "");
-      if (!ALLOWED_PHOTO_TYPES.has(file.type)) {
-        setFieldError("photo", "Only JPG, PNG, or WebP images are allowed.");
-        return;
-      }
-      if (file.size <= 0 || file.size > REVIEW_PHOTO_MAX_BYTES) {
-        setFieldError("photo", "Photo must be non-empty and 3 MB or smaller.");
+      const check = await validateImageFileBytes(file, REVIEW_PHOTO_MAX_BYTES);
+      if (!check.valid) {
+        setFieldError("photo", check.error || "Only JPG, PNG, or WebP images up to 5 MB are allowed.");
         return;
       }
       try {
-        const cropped = await cropImageToSquareBlob(file, 400);
-        selectedPhotoBlob = cropped.blob;
-        selectedPhotoName = file.name.replace(/\.[^.]+$/, "") + (cropped.blob.type === "image/png" ? ".png" : ".jpg");
-        selectedPhotoPreview = cropped.previewUrl;
+        const prepared = await prepareImageForUpload(file, {
+          maxLongSide: 800,
+          quality: 0.82,
+          squareCropSize: 400,
+        });
+        selectedPhotoBlob = prepared.blob;
+        selectedPhotoName = prepared.fileName;
+        selectedPhotoPreview = prepared.previewUrl;
         if (photoPreviewImg) photoPreviewImg.src = selectedPhotoPreview;
         if (photoPreviewName) photoPreviewName.textContent = selectedPhotoName;
+        if (photoPreviewSize) photoPreviewSize.textContent = `${formatFileSize(prepared.blob.size)} · Ready to upload`;
         if (photoEmpty) photoEmpty.hidden = true;
         if (photoPreviewWrap) photoPreviewWrap.hidden = false;
       } catch (err) {
@@ -747,6 +711,18 @@ function renderReviewsPage(): void {
 
     fileInput?.addEventListener("change", () => {
       void handlePhotoFile(fileInput.files?.[0]);
+    });
+    photoCancelBtn?.addEventListener("click", () => {
+      activePhotoTask?.cancel();
+      activePhotoTask = null;
+      if (photoCancelBtn) photoCancelBtn.hidden = true;
+      if (photoRemoveBtn) photoRemoveBtn.hidden = false;
+      if (progressWrap) progressWrap.hidden = true;
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = "Submit review";
+      }
+      showStatus("error", "Photo upload canceled.");
     });
     photoRemoveBtn?.addEventListener("click", resetPhoto);
 
@@ -829,13 +805,21 @@ function renderReviewsPage(): void {
         let photoStoragePath = "";
         if (selectedPhotoBlob) {
           if (progressWrap) progressWrap.hidden = false;
+          if (photoCancelBtn) photoCancelBtn.hidden = false;
+          if (photoRemoveBtn) photoRemoveBtn.hidden = true;
           const uploaded = await uploadReviewPhotoFile(
             selectedPhotoBlob,
             selectedPhotoName || "reviewer.jpg",
             (pct) => {
               if (progressBar) progressBar.style.width = `${pct}%`;
             },
+            (task) => {
+              activePhotoTask = task;
+            },
           );
+          activePhotoTask = null;
+          if (photoCancelBtn) photoCancelBtn.hidden = true;
+          if (photoRemoveBtn) photoRemoveBtn.hidden = false;
           photoUrl = uploaded.url;
           photoStoragePath = uploaded.path;
         }

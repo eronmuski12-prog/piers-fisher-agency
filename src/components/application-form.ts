@@ -1,8 +1,4 @@
-import {
-  CONTACT_EMAIL,
-  CONTACT_EMAIL_ARIA_LABEL,
-  CONTACT_MAILTO,
-} from "../data/contact";
+import type { UploadTask } from "firebase/storage";
 import { getReadableFirebaseError, isFirebaseConfigured } from "../lib/firebase";
 import {
   submitApplicationDoc,
@@ -30,7 +26,7 @@ import {
   renderHoneypotFieldHtml,
 } from "../utils/security";
 import { readStorage, removeStorage, writeStorage } from "../utils/storage";
-import { validateResumeFile } from "../utils/validation";
+import { formatFileSize, validateDocumentFileBytes, validateResumeFile } from "../utils/validation";
 
 const DRAFT_STORAGE_KEY = "pf-job-application-draft-v2";
 
@@ -65,6 +61,7 @@ export interface MultiStepApplicationOptions {
   readonly container: HTMLElement;
   readonly preselectedJob: Job;
   readonly idPrefix?: string;
+  readonly hideLockedJobBanner?: boolean;
 }
 
 function createEmptyDraft(job: Job): ListedJobDraft {
@@ -138,7 +135,7 @@ function loadDraft(job: Job): ListedJobDraft {
 }
 
 export function mountMultiStepApplicationForm(options: MultiStepApplicationOptions): void {
-  const { container, preselectedJob, idPrefix = "jobapp" } = options;
+  const { container, preselectedJob, idPrefix = "jobapp", hideLockedJobBanner = false } = options;
 
   const companyDisplay = preselectedJob.companyName ?? preselectedJob.company;
   let step = 1;
@@ -187,7 +184,7 @@ export function mountMultiStepApplicationForm(options: MultiStepApplicationOptio
   `;
 
   const renderResumeNote = (): string =>
-    `<p class="resume-gentle-note">No resume handy? You can still submit now and email it later to <a href="${CONTACT_MAILTO}" aria-label="${CONTACT_EMAIL_ARIA_LABEL}">${CONTACT_EMAIL}</a>.</p>`;
+    `<p class="resume-gentle-note">You can attach your resume below (PDF, DOC, or DOCX, up to 5 MB).</p>`;
 
   const renderStep1 = (): string => {
     const situationChecks = EMPLOYMENT_SITUATION_OPTIONS.map((opt) => {
@@ -432,7 +429,10 @@ export function mountMultiStepApplicationForm(options: MultiStepApplicationOptio
         </div>
 
         <div class="app-upload-progress" data-upload-progress hidden>
-          <span data-upload-status>Uploading resume...</span>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;">
+            <span data-upload-status>Uploading resume...</span>
+            <button type="button" class="btn btn-outline btn-xs" data-upload-cancel>Cancel</button>
+          </div>
           <div class="app-progress-bar"><div class="app-progress-fill" data-upload-fill style="width:0%"></div></div>
         </div>
       </div>
@@ -575,7 +575,7 @@ export function mountMultiStepApplicationForm(options: MultiStepApplicationOptio
     container.innerHTML = `
       <form class="multi-app-form" data-multi-app-form novalidate>
         ${renderHoneypotFieldHtml(idPrefix)}
-        ${renderLockedJobBanner()}
+        ${hideLockedJobBanner ? "" : renderLockedJobBanner()}
         ${renderProgress()}
         <div class="app-draft-banner">
           <span>Draft saves automatically in your browser.</span>
@@ -593,7 +593,6 @@ export function mountMultiStepApplicationForm(options: MultiStepApplicationOptio
         </div>
         <p class="form-email-note" style="margin-top:1rem;">
           By submitting, you acknowledge our <a href="/privacy">Privacy Notice</a>.
-          Prefer email? Write to <a href="${CONTACT_MAILTO}" aria-label="${CONTACT_EMAIL_ARIA_LABEL}">${CONTACT_EMAIL}</a>.
         </p>
       </form>
     `;
@@ -653,7 +652,7 @@ export function mountMultiStepApplicationForm(options: MultiStepApplicationOptio
       const fileError = form.querySelector<HTMLElement>("[data-app-file-error]");
       const clearBtn = form.querySelector<HTMLButtonElement>("[data-clear-resume]");
 
-      const applyFile = (file: File | null): void => {
+      const applyFile = async (file: File | null): Promise<void> => {
         if (!file) {
           resumeFile = null;
           if (fileLabel) fileLabel.hidden = true;
@@ -664,14 +663,14 @@ export function mountMultiStepApplicationForm(options: MultiStepApplicationOptio
           }
           return;
         }
-        const err = validateResumeFile(file);
-        if (err) {
+        const check = await validateDocumentFileBytes(file);
+        if (!check.valid) {
           resumeFile = null;
           if (fileLabel) fileLabel.hidden = true;
           if (clearBtn) clearBtn.hidden = true;
           if (fileError) {
             fileError.hidden = false;
-            fileError.textContent = err;
+            fileError.textContent = check.error || "Only PDF, DOC, and DOCX files up to 5 MB are allowed.";
           }
           return;
         }
@@ -682,15 +681,15 @@ export function mountMultiStepApplicationForm(options: MultiStepApplicationOptio
         }
         if (fileLabel) {
           fileLabel.hidden = false;
-          fileLabel.textContent = `${file.name} (${Math.max(1, Math.round(file.size / 1024))} KB)`;
+          fileLabel.textContent = `${file.name} (${formatFileSize(file.size)})`;
         }
         if (clearBtn) clearBtn.hidden = false;
       };
 
-      fileInput?.addEventListener("change", () => applyFile(fileInput.files?.[0] ?? null));
+      fileInput?.addEventListener("change", () => void applyFile(fileInput.files?.[0] ?? null));
       clearBtn?.addEventListener("click", () => {
         if (fileInput) fileInput.value = "";
-        applyFile(null);
+        void applyFile(null);
       });
       if (dropzone) {
         ["dragenter", "dragover"].forEach((evt) =>
@@ -750,6 +749,13 @@ export function mountMultiStepApplicationForm(options: MultiStepApplicationOptio
       }
       showError("");
 
+      let activeUploadTask: UploadTask | null = null;
+      const uploadCancelBtn = form.querySelector<HTMLButtonElement>("[data-upload-cancel]");
+      const onCancelUpload = (): void => {
+        activeUploadTask?.cancel();
+      };
+      uploadCancelBtn?.addEventListener("click", onCancelUpload, { once: true });
+
       try {
         let uploaded = {
           url: "",
@@ -761,10 +767,17 @@ export function mountMultiStepApplicationForm(options: MultiStepApplicationOptio
 
         if (resumeFile) {
           if (uploadBox) uploadBox.hidden = false;
-          uploaded = await uploadResumeFile(resumeFile, (pct) => {
-            if (uploadFill) uploadFill.style.width = `${pct}%`;
-            if (uploadStatus) uploadStatus.textContent = `Uploading resume... ${pct}%`;
-          });
+          uploaded = await uploadResumeFile(
+            resumeFile,
+            (pct) => {
+              if (uploadFill) uploadFill.style.width = `${pct}%`;
+              if (uploadStatus) uploadStatus.textContent = `Uploading resume... ${pct}%`;
+            },
+            (task) => {
+              activeUploadTask = task;
+            },
+          );
+          activeUploadTask = null;
         }
 
         const referenceNumber = generateReferenceNumber("PFA");

@@ -1,5 +1,4 @@
 import type { FaqItem, ProcessStep, ServiceItem } from "../types";
-import { CONTACT_EMAIL, CONTACT_PHONE_DISPLAY } from "./contact";
 
 export const contactFaqs: readonly FaqItem[] = [
   {
@@ -12,7 +11,7 @@ export const contactFaqs: readonly FaqItem[] = [
     id: "faq-2",
     question: "Do you handle confidential replacement searches?",
     answer:
-      `Yes. Roughly a third of our mandates are strictly confidential. We use double-blind position briefs, private interview suites at our US offices, and executed NDAs before disclosing client identity. Call ${CONTACT_PHONE_DISPLAY} or write directly to ${CONTACT_EMAIL} to arrange a private partner briefing.`,
+      "Yes. Roughly a third of our mandates are strictly confidential. We use double-blind position briefs, private interview suites at our US offices, and executed NDAs before disclosing client identity. Submit the contact form with subject \"Hiring request\" to arrange a private partner briefing.",
   },
   {
     id: "faq-3",
@@ -30,7 +29,7 @@ export const contactFaqs: readonly FaqItem[] = [
     id: "faq-5",
     question: "How should senior candidates share their background discreetly?",
     answer:
-      `You can upload your resume directly through our Candidates page, call ${CONTACT_PHONE_DISPLAY}, or email ${CONTACT_EMAIL} to request a private introductory call. Your profile is never shared with any employer without your explicit prior approval for that specific role.`,
+      "You can upload your resume directly through our Candidates page or send us a message through the Contact form. If you do not have your resume handy when applying, you can add it later on our Upload Resume page using your reference number. Your profile is never shared with any employer without your explicit prior approval for that specific role.",
   },
   {
     id: "faq-6",

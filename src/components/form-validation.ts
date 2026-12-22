@@ -13,8 +13,9 @@ export interface FormBindOptions {
   readonly successTitle: string;
   readonly successMessage: string;
   readonly rateLimitKey?: string;
+  readonly draftKey?: string;
   readonly extraValidate?: () => Record<string, string>;
-  readonly onValidSubmit?: (values: Record<string, string>) => void | Promise<void>;
+  readonly onValidSubmit?: (values: Record<string, string>) => string | void | Promise<string | void>;
 }
 
 export function bindValidatedForm(options: FormBindOptions): void {
@@ -24,6 +25,7 @@ export function bindValidatedForm(options: FormBindOptions): void {
     successTitle,
     successMessage,
     rateLimitKey,
+    draftKey,
     extraValidate,
     onValidSubmit,
   } = options;
@@ -39,6 +41,61 @@ export function bindValidatedForm(options: FormBindOptions): void {
   };
 
   hideStatus();
+
+  const restoreDraft = (): void => {
+    if (!draftKey) return;
+    try {
+      const raw = localStorage.getItem(draftKey);
+      if (!raw) return;
+      const saved = JSON.parse(raw) as Record<string, string>;
+      Object.entries(saved).forEach(([key, val]) => {
+        if (key === "website") return;
+        const field = form.elements.namedItem(key);
+        if (
+          (field instanceof HTMLInputElement && field.type !== "file" && field.type !== "checkbox") ||
+          field instanceof HTMLTextAreaElement ||
+          field instanceof HTMLSelectElement
+        ) {
+          if (typeof val === "string" && !field.value) {
+            field.value = val;
+          }
+        }
+      });
+    } catch {
+      // Ignore invalid stored draft
+    }
+  };
+
+  const saveDraft = (): void => {
+    if (!draftKey) return;
+    try {
+      const data = new FormData(form);
+      const draft: Record<string, string> = {};
+      data.forEach((value, key) => {
+        if (key !== "website" && typeof value === "string") {
+          draft[key] = value;
+        }
+      });
+      localStorage.setItem(draftKey, JSON.stringify(draft));
+    } catch {
+      // Ignore storage quota errors
+    }
+  };
+
+  const clearDraft = (): void => {
+    if (!draftKey) return;
+    try {
+      localStorage.removeItem(draftKey);
+    } catch {
+      // Ignore
+    }
+  };
+
+  restoreDraft();
+  if (draftKey) {
+    form.addEventListener("input", saveDraft);
+    form.addEventListener("change", saveDraft);
+  }
 
   const getValues = (): Record<string, string> => {
     const data = new FormData(form);
@@ -85,6 +142,19 @@ export function bindValidatedForm(options: FormBindOptions): void {
     }
   });
 
+  const renderErrorWithRetry = (msg: string): void => {
+    if (!statusEl) return;
+    statusEl.hidden = false;
+    statusEl.className = "form-status is-error";
+    statusEl.innerHTML = `
+      <span>${escapeHtml(msg)}</span>
+      <button type="button" class="btn btn-outline btn-sm" data-form-retry style="margin-left:0.75rem;">Try again</button>
+    `;
+    statusEl.querySelector<HTMLButtonElement>("[data-form-retry]")?.addEventListener("click", () => {
+      form.requestSubmit();
+    });
+  };
+
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (isHoneypotTriggered(form)) {
@@ -97,7 +167,7 @@ export function bindValidatedForm(options: FormBindOptions): void {
         if (statusEl) {
           statusEl.hidden = false;
           statusEl.className = "form-status is-error";
-          statusEl.textContent = `Too many submissions right now. Please wait ${Math.ceil(check.retryAfterSeconds / 60)} minute(s) or email us directly.`;
+          statusEl.textContent = `Too many submissions right now. Please wait ${Math.ceil(check.retryAfterSeconds / 60)} minute(s) and try again.`;
         }
         return;
       }
@@ -135,26 +205,27 @@ export function bindValidatedForm(options: FormBindOptions): void {
     hideStatus();
 
     try {
-      await onValidSubmit?.(values);
+      const referenceCode = await onValidSubmit?.(values);
       if (rateLimitKey) {
         recordClientRateLimitHit(rateLimitKey);
       }
+      clearDraft();
       if (statusEl) {
         statusEl.hidden = false;
         statusEl.className = "form-status is-success";
-        statusEl.innerHTML = `<strong>${escapeHtml(successTitle)}</strong><span>${escapeHtml(successMessage)}</span>`;
+        const refHtml = referenceCode
+          ? `<div style="margin-top:0.35rem;font-size:0.9rem;">Reference number: <strong>${escapeHtml(referenceCode)}</strong></div>`
+          : "";
+        statusEl.innerHTML = `<strong>${escapeHtml(successTitle)}</strong><span>${escapeHtml(successMessage)}</span>${refHtml}`;
       }
       form.reset();
       Object.keys(rules).forEach((fieldName) => setFieldError(fieldName, ""));
     } catch (err) {
-      if (statusEl) {
-        statusEl.hidden = false;
-        statusEl.className = "form-status is-error";
-        statusEl.textContent =
-          err instanceof Error
-            ? err.message
-            : "We could not send your submission right now. Please try again or email us directly.";
-      }
+      const message =
+        err instanceof Error
+          ? err.message
+          : "We could not send your submission right now. Please check your connection and try again.";
+      renderErrorWithRetry(message);
     } finally {
       if (submitBtn) {
         submitBtn.disabled = false;

@@ -13,8 +13,8 @@ import { readFileSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { initializeApp } from "firebase/app";
 import { getAuth, signInWithEmailAndPassword } from "firebase/auth";
-import { collection, doc, getDoc, getFirestore, serverTimestamp, setDoc, type Firestore } from "firebase/firestore";
-import { extraJobs } from "../src/data/jobs";
+import { collection, doc, getDoc, getDocs, getFirestore, serverTimestamp, setDoc, updateDoc, type Firestore } from "firebase/firestore";
+import { extraJobs, generateJobSlug } from "../src/data/jobs";
 
 function loadEnvFile(): void {
   const envPath = resolve(process.cwd(), ".env");
@@ -445,10 +445,12 @@ export async function seedExtraJobs(targetDb: Firestore = db): Promise<void> {
     const { id: _ignored, createdAt: _c, updatedAt: _u, ...payload } = job;
     await setDoc(docRef, {
       ...payload,
+      slug: job.slug || generateJobSlug(job.title, job.companyName ?? job.company),
       companyName: job.companyName ?? job.company,
       companyLogoUrl: "",
       jobImageUrl: job.jobImageUrl ?? "",
       salaryCurrency: "USD",
+      salaryDisplay: job.salaryDisplay ?? job.salaryLabel,
       postedDate: today,
       applicationDeadline: "",
       urgency: "Standard",
@@ -464,6 +466,32 @@ export async function seedExtraJobs(targetDb: Firestore = db): Promise<void> {
   }
 
   console.log(`seedExtraJobs complete: ${createdCount} created, ${skippedCount} skipped.`);
+}
+
+export async function backfillJobSlugs(targetDb: Firestore = db): Promise<void> {
+  const snap = await getDocs(collection(targetDb, "jobs"));
+  const taken = new Set<string>();
+  for (const d of snap.docs) {
+    const existingSlug = String(d.data().slug ?? "").trim();
+    if (existingSlug) taken.add(existingSlug.toLowerCase());
+  }
+  let updated = 0;
+  for (const d of snap.docs) {
+    const data = d.data() as Record<string, unknown>;
+    const existingSlug = String(data.slug ?? "").trim();
+    if (existingSlug) continue;
+    const title = String(data.title ?? "Open Role");
+    const company = String(data.companyName ?? data.company ?? "Company");
+    const slug = generateJobSlug(title, company, taken);
+    taken.add(slug);
+    await updateDoc(doc(targetDb, "jobs", d.id), {
+      slug,
+      updatedAt: serverTimestamp(),
+    });
+    console.log(`Backfilled slug for ${d.id}: ${slug}`);
+    updated += 1;
+  }
+  console.log(`backfillJobSlugs complete: ${updated} updated.`);
 }
 
 async function run(): Promise<void> {
@@ -483,6 +511,8 @@ async function run(): Promise<void> {
       }
       await setDoc(docRef, {
         ...payload,
+        slug: generateJobSlug(job.title, job.companyName ?? job.company),
+        salaryDisplay: job.salaryLabel,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -492,6 +522,7 @@ async function run(): Promise<void> {
   }
 
   await seedExtraJobs(db);
+  await backfillJobSlugs(db);
   process.exit(0);
 }
 

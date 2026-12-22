@@ -4,6 +4,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
   limit,
   onSnapshot,
   orderBy,
@@ -21,20 +22,34 @@ import {
   getDownloadURL,
   ref,
   uploadBytesResumable,
+  type UploadTask,
 } from "firebase/storage";
-import type { User } from "firebase/auth";
+import {
+  EmailAuthProvider,
+  reauthenticateWithCredential,
+  sendPasswordResetEmail,
+  updatePassword,
+  type User,
+} from "firebase/auth";
+import { httpsCallable } from "firebase/functions";
 import { DEFAULT_SITE_CONTENT } from "../data/site-defaults";
-import { extraJobs, jobs as localSeedJobs } from "../data/jobs";
-import { liveActivityItems, REVIEW_PHOTO_MAX_BYTES, REVIEW_TEXT_MAX } from "../data/reviews";
+import { extraJobs, generateJobSlug, getJobSlug, jobs as localSeedJobs } from "../data/jobs";
+import { liveActivityItems, REVIEW_TEXT_MAX } from "../data/reviews";
 import type {
   ActivityTickerItem,
+  AdminMember,
+  AdminRole,
   AuditEntityType,
   AuditLogEntry,
   Job,
+  JobAdditionalSection,
   JobApplicationRecord,
+  JobParseWarning,
+  JobPrivate,
   JobStatus,
   MessageRecord,
   PlacementRecord,
+  ResumeUploadRecord,
   Review,
   ReviewContact,
   ReviewOrigin,
@@ -51,10 +66,15 @@ import {
   sanitizeStorageFileName,
 } from "../utils/security";
 import {
-  ADMIN_UID,
-  BOOTSTRAPPED_ADMIN_EMAIL,
+  MAX_UPLOAD_BYTES,
+  validateDocumentFileBytes,
+  validateImageFileBytes,
+} from "../utils/validation";
+import {
+  auth,
   db,
   DEFAULT_SITE_CONTENT_DOC_ID,
+  functions,
   handleFirestoreError,
   isFirebaseConfigured,
   OperationType,
@@ -62,7 +82,9 @@ import {
 } from "./firebase";
 
 const JOBS_COL = "jobs";
+const JOBS_PRIVATE_COL = "jobsPrivate";
 const APPLICATIONS_COL = "applications";
+const RESUME_UPLOADS_COL = "resumeUploads";
 const MESSAGES_COL = "messages";
 const PLACEMENTS_COL = "placements";
 const SITE_CONTENT_COL = "siteContent";
@@ -109,7 +131,7 @@ export const SITE_IMAGE_PLACEMENTS: readonly string[] = [
   "Services Banner",
 ];
 
-const VALID_JOB_STATUSES = new Set<JobStatus>(["open", "filled", "on_hold", "closed"]);
+const VALID_JOB_STATUSES = new Set<JobStatus>(["draft", "open", "filled", "on_hold", "closed"]);
 const VALID_SITE_IMAGE_CATS = new Set<SiteImageCategory>(SITE_IMAGE_CATEGORIES);
 
 /**
@@ -143,16 +165,56 @@ function clampStrList(value: unknown, maxItems: number, maxItemLen = 600): strin
     .slice(0, maxItems);
 }
 
+function clampAdditionalSections(value: unknown): JobAdditionalSection[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map((entry) => {
+      if (!entry || typeof entry !== "object") return null;
+      const obj = entry as { heading?: unknown; content?: unknown };
+      const heading = clampStr(obj.heading, 160);
+      const content = clampStr(obj.content, 5000);
+      if (!heading || !content) return null;
+      return { heading, content };
+    })
+    .filter((item): item is JobAdditionalSection => item !== null)
+    .slice(0, 20);
+}
+
+function clampParseWarnings(value: unknown): JobParseWarning[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map((entry) => {
+      if (!entry || typeof entry !== "object") return null;
+      const obj = entry as Record<string, unknown>;
+      const code = clampStr(obj.code || "warning", 80);
+      const message = clampStr(obj.message, 500);
+      if (!message) return null;
+      const warning: JobParseWarning = {
+        code,
+        message,
+        ...(obj.field ? { field: clampStr(obj.field, 80) } : {}),
+        ...(obj.removedText ? { removedText: clampStr(obj.removedText, 1000) } : {}),
+      };
+      return warning;
+    })
+    .filter((item): item is JobParseWarning => item !== null)
+    .slice(0, 50);
+}
+
 export function normalizeJobDoc(id: string, raw: Partial<Job>): Job {
   const company = (raw.companyName || raw.company || "Confidential Client").trim();
   const salaryMin = typeof raw.salaryMin === "number" && Number.isFinite(raw.salaryMin) ? Math.max(0, raw.salaryMin) : 0;
   const salaryMax = typeof raw.salaryMax === "number" && Number.isFinite(raw.salaryMax) ? Math.max(0, raw.salaryMax) : salaryMin;
   const salaryUnit = raw.salaryUnit === "hour" ? "hour" : "year";
-  const formatUsd = (n: number): string => `$${Math.round(n).toLocaleString("en-US")}`;
+  const currency = clampStr(raw.salaryCurrency || "USD", 12) || "USD";
+  const sym = currency === "EUR" ? "€" : currency === "GBP" ? "£" : "$";
+  const formatNum = (n: number): string => `${sym}${Math.round(n).toLocaleString("en-US")}`;
   const defaultSalaryLabel =
-    salaryUnit === "hour"
-      ? `${formatUsd(salaryMin)} – ${formatUsd(salaryMax)} / hr`
-      : `${formatUsd(salaryMin)} – ${formatUsd(salaryMax)}`;
+    salaryMin === 0 && salaryMax === 0
+      ? "Competitive"
+      : salaryUnit === "hour"
+        ? `${formatNum(salaryMin)} – ${formatNum(salaryMax)} / hr`
+        : `${formatNum(salaryMin)} – ${formatNum(salaryMax)}`;
 
   const reqs = Array.isArray(raw.requiredQualifications)
     ? raw.requiredQualifications
@@ -162,26 +224,34 @@ export function normalizeJobDoc(id: string, raw: Partial<Job>): Job {
 
   const rawStatus = raw.status as JobStatus | undefined;
   const status: JobStatus = rawStatus && VALID_JOB_STATUSES.has(rawStatus) ? rawStatus : "open";
+  const title = clampStr(raw.title || "Untitled Role", 200);
+  const salaryLabel = clampStr(raw.salaryDisplay || raw.salaryLabel || defaultSalaryLabel, 160);
+  const slug = clampStr(raw.slug || "", 200) || generateJobSlug(title, company);
 
   return {
     id,
-    title: clampStr(raw.title || "Untitled Role", 200),
+    slug,
+    title,
     company: clampStr(company, 200),
     companyName: clampStr(company, 200),
-    companyOverview: clampStr(raw.companyOverview ?? "", 3000),
+    companyOverview: clampStr(raw.companyOverview ?? "", 5000),
     companyLogoUrl: clampStr(raw.companyLogoUrl ?? "", 600),
+    companyLogoStoragePath: clampStr(raw.companyLogoStoragePath ?? "", 400),
     industry: raw.industry ?? "Financial Services",
     location: clampStr(raw.location || "Remote (US)", 200),
+    locationNote: clampStr(raw.locationNote ?? "", 300),
     region: raw.region === "International" ? "International" : "US",
     type: raw.type ?? "Executive Search",
     employmentType: clampStr(raw.employmentType ?? raw.type ?? "Full-time", 100),
+    employmentNote: clampStr(raw.employmentNote ?? "", 200),
     workMode: raw.workMode ?? "Remote",
     salaryMin,
     salaryMax,
-    salaryCurrency: clampStr(raw.salaryCurrency || "USD", 12),
+    salaryCurrency: currency,
     salaryUnit,
     salaryNote: clampStr(raw.salaryNote ?? "", 300),
-    salaryLabel: clampStr(raw.salaryLabel || defaultSalaryLabel, 160),
+    salaryLabel,
+    salaryDisplay: clampStr(raw.salaryDisplay || salaryLabel, 160),
     postedDate: clampStr(raw.postedDate || new Date().toISOString().slice(0, 10), 40),
     applicationDeadline: clampStr(raw.applicationDeadline ?? "", 40),
     urgency: raw.urgency ?? "Standard",
@@ -194,14 +264,16 @@ export function normalizeJobDoc(id: string, raw: Partial<Job>): Job {
     featured: Boolean(raw.featured),
     imageKey: clampStr(raw.imageKey ?? "boardroom", 80),
     jobImageUrl: clampStr(raw.jobImageUrl ?? "", 600),
+    jobImageStoragePath: clampStr(raw.jobImageStoragePath ?? "", 400),
     summary: clampStr(raw.summary ?? raw.roleOverview ?? "", 5000),
     roleOverview: clampStr(raw.roleOverview ?? raw.summary ?? "", 5000),
-    responsibilities: clampStrList(raw.responsibilities, 40),
-    requirements: clampStrList(reqs, 40),
-    requiredQualifications: clampStrList(reqs, 40),
-    requiredExperience: clampStrList(raw.requiredExperience, 40),
-    preferredQualifications: clampStrList(raw.preferredQualifications, 40),
-    competenciesExpected: clampStrList(raw.competenciesExpected, 40),
+    responsibilities: clampStrList(raw.responsibilities, 60),
+    requirements: clampStrList(reqs, 60),
+    requiredQualifications: clampStrList(reqs, 60),
+    requiredExperience: clampStrList(raw.requiredExperience, 60),
+    preferredQualifications: clampStrList(raw.preferredQualifications, 60),
+    competenciesExpected: clampStrList(raw.competenciesExpected, 60),
+    additionalSections: clampAdditionalSections(raw.additionalSections),
     sample: Boolean(raw.sample),
     createdAt: toEpochMs(raw.createdAt),
     updatedAt: toEpochMs(raw.updatedAt),
@@ -221,6 +293,11 @@ function toFirestoreJobPayload(
   } = normalized;
   return {
     ...rest,
+    slug: clampStr(normalized.slug || getJobSlug(normalized), 200),
+    salaryDisplay: clampStr(normalized.salaryDisplay || normalized.salaryLabel, 160),
+    locationNote: clampStr(normalized.locationNote ?? "", 300),
+    employmentNote: clampStr(normalized.employmentNote ?? "", 200),
+    additionalSections: clampAdditionalSections(normalized.additionalSections),
     filledAt:
       normalized.status === "filled"
         ? filledAt
@@ -238,33 +315,173 @@ function toFirestoreJobPayload(
   };
 }
 
+async function withFirestoreRetry<T>(
+  op: () => Promise<T>,
+  retries = 2,
+): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= retries; attempt += 1) {
+    try {
+      return await op();
+    } catch (err) {
+      lastError = err;
+      const code = (err as { code?: string } | null)?.code ?? "";
+      const message = err instanceof Error ? err.message : "";
+      const retryable =
+        code === "unavailable" ||
+        code === "deadline-exceeded" ||
+        code === "aborted" ||
+        /offline|network|timeout/i.test(message);
+      if (!retryable || attempt === retries) {
+        throw err;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 400 * (attempt + 1)));
+    }
+  }
+  throw lastError;
+}
+
+function normalizeAdminDoc(id: string, raw: Record<string, unknown>): AdminMember {
+  const role: AdminRole = raw.role === "owner" ? "owner" : "member";
+  return {
+    id,
+    name: clampStr(raw.name || raw.email || "Team member", 160),
+    email: clampStr(raw.email ?? "", 200),
+    role,
+    active: raw.active === true,
+    createdAt: toEpochMs(raw.createdAt, 0),
+    createdBy: clampStr(raw.createdBy ?? "", 128),
+    lastLoginAt: raw.lastLoginAt ? toEpochMs(raw.lastLoginAt, 0) : 0,
+  };
+}
+
 /**
- * Checks if the signed-in Firebase Auth user is authorized as admin:
- * verified bootstrapped admin email, configured VITE_FIREBASE_ADMIN_UID,
- * OR existing /admins/{uid} document. Never treats "any signed-in user" as admin.
+ * Checks if the signed-in Firebase Auth user has an active /admins/{uid} document.
+ * Returns the AdminMember profile or null if denied/inactive.
  */
-export async function verifyAdminAccess(user: User | null): Promise<boolean> {
-  if (!user) {
-    return false;
-  }
-  if (
-    user.emailVerified === true &&
-    user.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()
-  ) {
-    return true;
-  }
-  if (ADMIN_UID && user.uid === ADMIN_UID) {
-    return true;
-  }
-  if (!db) {
-    return false;
+export async function verifyAdminAccess(user: User | null): Promise<AdminMember | null> {
+  if (!user || !db) {
+    return null;
   }
   try {
-    const snap = await getDoc(doc(db, ADMINS_COL, user.uid));
-    return snap.exists();
+    const refDoc = doc(db, ADMINS_COL, user.uid);
+    const snap = await getDoc(refDoc);
+    if (!snap.exists()) {
+      return null;
+    }
+    const member = normalizeAdminDoc(snap.id, snap.data() as Record<string, unknown>);
+    if (!member.active) {
+      return null;
+    }
+    // Best-effort update of lastLoginAt for team activity visibility.
+    void updateDoc(refDoc, { lastLoginAt: serverTimestamp() }).catch(() => undefined);
+    return member;
   } catch {
-    return false;
+    return null;
   }
+}
+
+export function subscribeAdmins(
+  onData: (members: AdminMember[]) => void,
+  onError?: (err: unknown) => void,
+): Unsubscribe {
+  if (!isFirebaseConfigured || !db) {
+    onData([]);
+    return () => {};
+  }
+  const q = query(collection(db, ADMINS_COL), limit(100));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list = snapshot.docs
+        .map((d) => normalizeAdminDoc(d.id, d.data() as Record<string, unknown>))
+        .sort((a, b) => {
+          if (a.role !== b.role) return a.role === "owner" ? -1 : 1;
+          return a.name.localeCompare(b.name);
+        });
+      onData(list);
+    },
+    (err) => {
+      try {
+        handleFirestoreError(err, OperationType.LIST, ADMINS_COL);
+      } catch (wrapped) {
+        onError?.(wrapped);
+      }
+    },
+  );
+}
+
+export async function createTeamMemberFn(params: {
+  name: string;
+  email: string;
+  role: AdminRole;
+  temporaryPassword: string;
+}): Promise<{ uid: string; name: string; email: string; role: AdminRole; active: boolean }> {
+  if (!functions) {
+    throw new Error("Team management service is unavailable.");
+  }
+  const fn = httpsCallable<typeof params, { uid: string; name: string; email: string; role: AdminRole; active: boolean }>(
+    functions,
+    "adminCreateTeamMember",
+  );
+  const res = await fn(params);
+  return res.data;
+}
+
+export async function setTeamMemberRoleFn(uid: string, role: AdminRole): Promise<void> {
+  if (!functions) {
+    throw new Error("Team management service is unavailable.");
+  }
+  const fn = httpsCallable<{ uid: string; role: AdminRole }, { uid: string; role: AdminRole }>(
+    functions,
+    "adminSetTeamMemberRole",
+  );
+  await fn({ uid, role });
+}
+
+export async function setTeamMemberActiveFn(uid: string, active: boolean): Promise<void> {
+  if (!functions) {
+    throw new Error("Team management service is unavailable.");
+  }
+  const fn = httpsCallable<{ uid: string; active: boolean }, { uid: string; active: boolean }>(
+    functions,
+    "adminSetTeamMemberActive",
+  );
+  await fn({ uid, active });
+}
+
+export async function removeTeamMemberFn(uid: string): Promise<void> {
+  if (!functions) {
+    throw new Error("Team management service is unavailable.");
+  }
+  const fn = httpsCallable<{ uid: string }, { uid: string; removed: boolean }>(
+    functions,
+    "adminRemoveTeamMember",
+  );
+  await fn({ uid });
+}
+
+export async function sendTeamPasswordReset(email: string): Promise<void> {
+  if (!auth) {
+    throw new Error("Authentication service is unavailable.");
+  }
+  await sendPasswordResetEmail(auth, email.trim());
+}
+
+export async function changeOwnPassword(
+  currentPassword: string,
+  newPassword: string,
+): Promise<void> {
+  const user = auth?.currentUser;
+  if (!user || !user.email) {
+    throw new Error("You must be signed in to change your password.");
+  }
+  if (newPassword.length < 10) {
+    throw new Error("Choose a stronger password (at least 10 characters).");
+  }
+  const cred = EmailAuthProvider.credential(user.email, currentPassword);
+  await reauthenticateWithCredential(user, cred);
+  await updatePassword(user, newPassword);
 }
 
 export function subscribePublicJobs(
@@ -304,9 +521,11 @@ export function subscribePublicJobs(
     }
   };
 
+  // Filter by status in ["open", "filled"] to satisfy Firestore public read rules
+  // without requiring a composite index; sort by postedDate descending on the client.
   const q = query(
     collection(db, JOBS_COL),
-    orderBy("postedDate", "desc"),
+    where("status", "in", ["open", "filled"]),
     limit(PUBLIC_JOBS_LIMIT),
   );
   const unsub = onSnapshot(
@@ -319,7 +538,8 @@ export function subscribePublicJobs(
       }
       const list = snapshot.docs
         .map((d) => normalizeJobDoc(d.id, d.data() as Partial<Job>))
-        .filter((job) => !job.archived);
+        .filter((job) => !job.archived)
+        .sort((a, b) => (b.postedDate || "").localeCompare(a.postedDate || ""));
       onData(list, true);
     },
     (err) => {
@@ -337,6 +557,156 @@ export function subscribePublicJobs(
     clearFallback();
     unsub();
   };
+}
+
+/**
+ * Fetches a single publicly readable job (status in open/filled, not archived) by slug or ID.
+ * Falls back to bundled seed jobs if Firebase is unconfigured or the doc is missing in cloud.
+ */
+export async function fetchPublicJobBySlugOrId(slugOrId: string): Promise<Job | null> {
+  const target = slugOrId.trim();
+  if (!target) return null;
+
+  const findInLocal = (): Job | null => {
+    const match = localSeedJobs.find(
+      (j) =>
+        !j.archived &&
+        ((j.status ?? "open") === "open" || j.status === "filled") &&
+        ((j.slug && j.slug.toLowerCase() === target.toLowerCase()) ||
+          j.id.toLowerCase() === target.toLowerCase() ||
+          getJobSlug(j).toLowerCase() === target.toLowerCase()),
+    );
+    return match ? normalizeJobDoc(match.id, match) : null;
+  };
+
+  if (!isFirebaseConfigured || !db) {
+    return findInLocal();
+  }
+
+  try {
+    const slugQuery = query(
+      collection(db, JOBS_COL),
+      where("slug", "==", target.toLowerCase()),
+      where("status", "in", ["open", "filled"]),
+      limit(1),
+    );
+    const slugSnap = await getDocs(slugQuery);
+    if (!slugSnap.empty) {
+      const d = slugSnap.docs[0];
+      const job = normalizeJobDoc(d.id, d.data() as Partial<Job>);
+      return job.archived ? null : job;
+    }
+
+    // Fallback: direct ID lookup for older links or pre-slug docs
+    const idSnap = await getDoc(doc(db, JOBS_COL, target));
+    if (idSnap.exists()) {
+      const job = normalizeJobDoc(idSnap.id, idSnap.data() as Partial<Job>);
+      if (!job.archived && (job.status === "open" || job.status === "filled")) {
+        return job;
+      }
+      return null;
+    }
+
+    // Fallback: scan public jobs for derived slug match (handles pre-backfill docs)
+    const publicSnap = await getDocs(
+      query(
+        collection(db, JOBS_COL),
+        where("status", "in", ["open", "filled"]),
+        limit(PUBLIC_JOBS_LIMIT),
+      ),
+    );
+    if (!publicSnap.empty) {
+      for (const d of publicSnap.docs) {
+        const job = normalizeJobDoc(d.id, d.data() as Partial<Job>);
+        if (!job.archived && getJobSlug(job).toLowerCase() === target.toLowerCase()) {
+          return job;
+        }
+      }
+      return null;
+    }
+  } catch {
+    // Graceful fallback to local bundled roles if offline/permission edge case
+  }
+
+  return findInLocal();
+}
+
+export async function getJobPrivateDoc(jobId: string): Promise<JobPrivate | null> {
+  if (!db || !jobId) return null;
+  try {
+    const snap = await getDoc(doc(db, JOBS_PRIVATE_COL, jobId));
+    if (!snap.exists()) return null;
+    const raw = snap.data() as Record<string, unknown>;
+    return {
+      jobId: snap.id,
+      internalNotes: clampStr(raw.internalNotes ?? "", 15000),
+      descriptionRaw: clampStr(raw.descriptionRaw ?? "", 40000),
+      parseWarnings: clampParseWarnings(raw.parseWarnings),
+      updatedAt: raw.updatedAt ? toEpochMs(raw.updatedAt, 0) : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function saveJobPrivateDoc(
+  jobId: string,
+  data: Pick<JobPrivate, "internalNotes" | "descriptionRaw" | "parseWarnings">,
+): Promise<void> {
+  if (!db || !jobId) {
+    throw new Error("Firebase is not configured.");
+  }
+  const path = `${JOBS_PRIVATE_COL}/${jobId}`;
+  try {
+    await setDoc(doc(db, JOBS_PRIVATE_COL, jobId), {
+      jobId,
+      internalNotes: clampStr(data.internalNotes ?? "", 15000),
+      descriptionRaw: clampStr(data.descriptionRaw ?? "", 40000),
+      parseWarnings: clampParseWarnings(data.parseWarnings),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteJobPrivateDoc(jobId: string): Promise<void> {
+  if (!db || !jobId) return;
+  try {
+    await deleteDoc(doc(db, JOBS_PRIVATE_COL, jobId));
+  } catch {
+    // Ignore missing private metadata doc on cleanup
+  }
+}
+
+export async function backfillJobSlugsInFirestore(): Promise<number> {
+  if (!db) {
+    throw new Error("Firebase is not configured.");
+  }
+  const snap = await getDocs(collection(db, JOBS_COL));
+  const taken = new Set<string>();
+  for (const d of snap.docs) {
+    const existingSlug = String(d.data().slug ?? "").trim();
+    if (existingSlug) taken.add(existingSlug.toLowerCase());
+  }
+  let updated = 0;
+  for (const d of snap.docs) {
+    const data = d.data() as Partial<Job>;
+    const existingSlug = String(data.slug ?? "").trim();
+    if (existingSlug) continue;
+    const slug = generateJobSlug(
+      String(data.title ?? "Open Role"),
+      String(data.companyName ?? data.company ?? "Company"),
+      taken,
+    );
+    taken.add(slug);
+    await updateDoc(doc(db, JOBS_COL, d.id), {
+      slug,
+      updatedAt: serverTimestamp(),
+    });
+    updated += 1;
+  }
+  return updated;
 }
 
 export function subscribeAllJobs(
@@ -562,6 +932,7 @@ export async function bulkDeleteJobsDoc(jobIds: readonly string[]): Promise<void
   const batch = writeBatch(db);
   for (const jobId of jobIds) {
     batch.delete(doc(db, JOBS_COL, jobId));
+    batch.delete(doc(db, JOBS_PRIVATE_COL, jobId));
   }
   try {
     await batch.commit();
@@ -574,6 +945,7 @@ export async function deleteJobDoc(jobId: string): Promise<void> {
   if (!db) {
     throw new Error("Firebase is not configured.");
   }
+  await deleteJobPrivateDoc(jobId);
   const path = `${JOBS_COL}/${jobId}`;
   try {
     await deleteDoc(doc(db, JOBS_COL, jobId));
@@ -585,33 +957,25 @@ export async function deleteJobDoc(jobId: string): Promise<void> {
 export async function uploadResumeFile(
   file: File,
   onProgress?: (percent: number) => void,
+  onTask?: (task: UploadTask) => void,
 ): Promise<{ url: string; path: string; contentType: string; size: number; fileName: string }> {
   if (!storage) {
-    throw new Error("Resume storage is not active on this plan. Submit without a file and email your resume directly.");
+    throw new Error("Document storage is unavailable right now. Please try again later or upload later using your reference number.");
   }
+  const check = await validateDocumentFileBytes(file);
+  if (!check.valid || !check.contentType) {
+    throw new Error(check.error || "Only PDF, DOC, and DOCX files up to 5 MB are allowed.");
+  }
+
   const safeName = sanitizeStorageFileName(file.name);
   const uploadId = generateRandomUploadId();
   const storagePath = `resumes/${uploadId}/${safeName}`;
   const storageRef = ref(storage, storagePath);
 
-  const lower = file.name.toLowerCase();
-  const resolvedType =
-    file.type &&
-    [
-      "application/pdf",
-      "application/msword",
-      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    ].includes(file.type)
-      ? file.type
-      : lower.endsWith(".pdf")
-        ? "application/pdf"
-        : lower.endsWith(".doc")
-          ? "application/msword"
-          : "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
-
   const task = uploadBytesResumable(storageRef, file, {
-    contentType: resolvedType,
+    contentType: check.contentType,
   });
+  onTask?.(task);
 
   await new Promise<void>((resolve, reject) => {
     task.on(
@@ -635,10 +999,122 @@ export async function uploadResumeFile(
   return {
     url,
     path: storagePath,
-    contentType: resolvedType,
+    contentType: check.contentType,
     size: file.size,
     fileName: file.name,
   };
+}
+
+export async function submitResumeUploadDoc(payload: {
+  referenceNumber: string;
+  resumeUrl: string;
+  resumeStoragePath: string;
+  resumeFileName: string;
+  resumeContentType: string;
+  resumeSizeBytes: number;
+  website?: string;
+}): Promise<string> {
+  if (!db) {
+    throw new Error("Firebase is not configured.");
+  }
+  const firestorePayload = {
+    referenceNumber: clampStr(payload.referenceNumber.toUpperCase(), 40),
+    resumeUrl: clampStr(payload.resumeUrl, 1200),
+    resumeStoragePath: clampStr(payload.resumeStoragePath, 400),
+    resumeFileName: clampStr(payload.resumeFileName, 260),
+    resumeContentType: clampStr(payload.resumeContentType, 160),
+    resumeSizeBytes: Math.max(1, Math.min(MAX_UPLOAD_BYTES, Math.round(payload.resumeSizeBytes))),
+    read: false,
+    website: clampStr(payload.website ?? "", 0),
+    createdAt: serverTimestamp(),
+  };
+  try {
+    const created = await withFirestoreRetry(() =>
+      addDoc(collection(db!, RESUME_UPLOADS_COL), firestorePayload),
+    );
+    return created.id;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, RESUME_UPLOADS_COL);
+  }
+}
+
+export function subscribeResumeUploads(
+  onData: (items: ResumeUploadRecord[]) => void,
+  onError?: (err: unknown) => void,
+): Unsubscribe {
+  if (!isFirebaseConfigured || !db) {
+    onData([]);
+    return () => {};
+  }
+  const q = query(
+    collection(db, RESUME_UPLOADS_COL),
+    orderBy("createdAt", "desc"),
+    limit(200),
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list = snapshot.docs.map((d) => {
+        const raw = d.data() as Record<string, unknown>;
+        return {
+          id: d.id,
+          referenceNumber: clampStr(raw.referenceNumber ?? "", 40),
+          resumeUrl: clampStr(raw.resumeUrl ?? "", 1200),
+          resumeStoragePath: clampStr(raw.resumeStoragePath ?? "", 400),
+          resumeFileName: clampStr(raw.resumeFileName ?? "", 260),
+          resumeContentType: clampStr(raw.resumeContentType ?? "", 160),
+          resumeSizeBytes: Number(raw.resumeSizeBytes ?? 0),
+          matchedApplicationId: clampStr(raw.matchedApplicationId ?? "", 128),
+          read: raw.read === true,
+          createdAt: toEpochMs(raw.createdAt),
+          updatedAt: raw.updatedAt ? toEpochMs(raw.updatedAt) : undefined,
+        };
+      });
+      onData(list);
+    },
+    (err) => {
+      try {
+        handleFirestoreError(err, OperationType.LIST, RESUME_UPLOADS_COL);
+      } catch (wrapped) {
+        onError?.(wrapped);
+      }
+    },
+  );
+}
+
+export async function updateResumeUploadFields(
+  id: string,
+  fields: Partial<Pick<ResumeUploadRecord, "matchedApplicationId" | "read">>,
+): Promise<void> {
+  if (!db) throw new Error("Firebase is not configured.");
+  const payload: Record<string, unknown> = { updatedAt: serverTimestamp() };
+  if (fields.matchedApplicationId !== undefined) {
+    payload.matchedApplicationId = clampStr(fields.matchedApplicationId, 128);
+  }
+  if (fields.read !== undefined) payload.read = Boolean(fields.read);
+  try {
+    await updateDoc(doc(db, RESUME_UPLOADS_COL, id), payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `${RESUME_UPLOADS_COL}/${id}`);
+  }
+}
+
+export async function deleteResumeUploadDoc(
+  rec: Pick<ResumeUploadRecord, "id" | "resumeStoragePath">,
+): Promise<void> {
+  if (!db) throw new Error("Firebase is not configured.");
+  if (rec.resumeStoragePath && storage) {
+    try {
+      await deleteObject(ref(storage, rec.resumeStoragePath));
+    } catch {
+      // Ignore missing Storage object
+    }
+  }
+  try {
+    await deleteDoc(doc(db, RESUME_UPLOADS_COL, rec.id));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `${RESUME_UPLOADS_COL}/${rec.id}`);
+  }
 }
 
 export async function getAdminResumeDownloadUrl(storagePath: string): Promise<string> {
@@ -750,7 +1226,9 @@ export async function submitApplicationDoc(
   }
 
   try {
-    const created = await addDoc(collection(db, APPLICATIONS_COL), basePayload);
+    const created = await withFirestoreRetry(() =>
+      addDoc(collection(db!, APPLICATIONS_COL), basePayload),
+    );
     return created.id;
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, APPLICATIONS_COL);
@@ -865,7 +1343,9 @@ export async function submitMessageDoc(
     createdAt: serverTimestamp(),
   };
   try {
-    const created = await addDoc(collection(db, MESSAGES_COL), firestorePayload);
+    const created = await withFirestoreRetry(() =>
+      addDoc(collection(db!, MESSAGES_COL), firestorePayload),
+    );
     return created.id;
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, MESSAGES_COL);
@@ -1022,7 +1502,6 @@ export function mergeSiteContent(partial: Partial<SiteContentDoc> | null | undef
     heroHeadlineMid: partial.heroHeadlineMid || DEFAULT_SITE_CONTENT.heroHeadlineMid,
     heroHeadlineBottom: partial.heroHeadlineBottom || DEFAULT_SITE_CONTENT.heroHeadlineBottom,
     heroTagline: partial.heroTagline || DEFAULT_SITE_CONTENT.heroTagline,
-    contactPhone: partial.contactPhone || DEFAULT_SITE_CONTENT.contactPhone,
     contactAddressLine1:
       partial.contactAddressLine1 || DEFAULT_SITE_CONTENT.contactAddressLine1,
     contactAddressLine2:
@@ -1123,7 +1602,6 @@ export async function saveSiteContentDoc(content: SiteContentDoc): Promise<void>
       heroHeadlineMid: clampStr(content.heroHeadlineMid, 160),
       heroHeadlineBottom: clampStr(content.heroHeadlineBottom, 160),
       heroTagline: clampStr(content.heroTagline, 600),
-      contactPhone: clampStr(content.contactPhone, 60),
       contactAddressLine1: clampStr(content.contactAddressLine1, 200),
       contactAddressLine2: clampStr(content.contactAddressLine2, 200),
       internationalCountries: clampStr(content.internationalCountries, 400),
@@ -1245,38 +1723,29 @@ export function subscribeSiteImages(
   };
 }
 
-export async function uploadSiteImageFile(
-  file: File,
+async function uploadImageToFolder(
+  folder: "siteImages" | "jobImages" | "logos" | "reviewPhotos",
+  file: Blob,
+  fileName: string,
   onProgress?: (percent: number) => void,
+  onTask?: (task: UploadTask) => void,
 ): Promise<{ url: string; path: string }> {
   if (!storage) {
-    throw new Error("Firebase Storage is not active in this environment. Paste a web image URL instead.");
+    throw new Error("Image storage is unavailable right now. Please try again later.");
   }
-  const allowedTypes = new Set(["image/jpeg", "image/png", "image/webp"]);
-  const lower = file.name.toLowerCase();
-  const resolvedType = allowedTypes.has(file.type)
-    ? file.type
-    : lower.endsWith(".png")
-      ? "image/png"
-      : lower.endsWith(".webp")
-        ? "image/webp"
-        : lower.endsWith(".jpg") || lower.endsWith(".jpeg")
-          ? "image/jpeg"
-          : "";
-  if (!resolvedType) {
-    throw new Error("Only JPG, PNG, and WebP images are allowed.");
-  }
-  if (file.size <= 0 || file.size > 5 * 1024 * 1024) {
-    throw new Error("Image must be non-empty and 5 MB or smaller.");
+  const check = await validateImageFileBytes(file, MAX_UPLOAD_BYTES);
+  if (!check.valid || !check.contentType) {
+    throw new Error(check.error || "Only JPG, PNG, and WebP images up to 5 MB are allowed.");
   }
 
-  const safeName = sanitizeStorageFileName(file.name);
+  const safeName = sanitizeStorageFileName(fileName || "image.jpg");
   const uploadId = generateRandomUploadId();
-  const storagePath = `siteImages/${uploadId}/${safeName}`;
+  const storagePath = `${folder}/${uploadId}/${safeName}`;
   const storageRef = ref(storage, storagePath);
   const task = uploadBytesResumable(storageRef, file, {
-    contentType: resolvedType,
+    contentType: check.contentType,
   });
+  onTask?.(task);
 
   await new Promise<void>((resolve, reject) => {
     task.on(
@@ -1295,15 +1764,42 @@ export async function uploadSiteImageFile(
   return { url, path: storagePath };
 }
 
+export async function uploadSiteImageFile(
+  file: Blob,
+  fileName: string,
+  onProgress?: (percent: number) => void,
+  onTask?: (task: UploadTask) => void,
+): Promise<{ url: string; path: string }> {
+  return uploadImageToFolder("siteImages", file, fileName, onProgress, onTask);
+}
+
+export async function uploadJobImageFile(
+  file: Blob,
+  fileName: string,
+  onProgress?: (percent: number) => void,
+  onTask?: (task: UploadTask) => void,
+): Promise<{ url: string; path: string }> {
+  return uploadImageToFolder("jobImages", file, fileName, onProgress, onTask);
+}
+
+export async function uploadCompanyLogoFile(
+  file: Blob,
+  fileName: string,
+  onProgress?: (percent: number) => void,
+  onTask?: (task: UploadTask) => void,
+): Promise<{ url: string; path: string }> {
+  return uploadImageToFolder("logos", file, fileName, onProgress, onTask);
+}
+
 export async function addSiteImageDoc(
-  payload: Omit<SiteImage, "id" | "createdAt" | "updatedAt">,
+  payload: Omit<SiteImage, "id" | "createdAt" | "updatedAt" | "source">,
 ): Promise<string> {
   if (!db) {
     throw new Error("Firebase is not configured.");
   }
   const safeUrl = sanitizeExternalUrl(payload.url);
-  if (!safeUrl) {
-    throw new Error("Please enter a valid http(s) or local image URL.");
+  if (!safeUrl || !payload.storagePath) {
+    throw new Error("Images must be uploaded from your device.");
   }
   const altText = clampStr(payload.altText, 300);
   if (!altText) {
@@ -1311,22 +1807,45 @@ export async function addSiteImageDoc(
   }
   const docPayload: Record<string, unknown> = {
     url: safeUrl,
-    source: payload.source === "upload" ? "upload" : "link",
+    source: "upload",
     category: VALID_SITE_IMAGE_CATS.has(payload.category) ? payload.category : "gallery",
     altText,
     placement: clampStr(payload.placement ?? "", 120),
     active: payload.active !== false,
     sortOrder: Math.max(0, Math.min(100000, Math.round(payload.sortOrder || 0))),
+    storagePath: clampStr(payload.storagePath, 400),
     createdAt: serverTimestamp(),
   };
-  if (payload.storagePath) {
-    docPayload.storagePath = clampStr(payload.storagePath, 400);
-  }
   try {
     const created = await addDoc(collection(db, SITE_IMAGES_COL), docPayload);
     return created.id;
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, SITE_IMAGES_COL);
+  }
+}
+
+export async function replaceSiteImageWithUploadDoc(
+  existing: Pick<SiteImage, "id" | "storagePath">,
+  replacement: { url: string; storagePath: string },
+): Promise<void> {
+  if (!db) throw new Error("Firebase is not configured.");
+  const path = `${SITE_IMAGES_COL}/${existing.id}`;
+  try {
+    await updateDoc(doc(db, SITE_IMAGES_COL, existing.id), {
+      url: replacement.url,
+      source: "upload",
+      storagePath: clampStr(replacement.storagePath, 400),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+  if (existing.storagePath && existing.storagePath !== replacement.storagePath && storage) {
+    try {
+      await deleteObject(ref(storage, existing.storagePath));
+    } catch {
+      // Non-owner or missing old object
+    }
   }
 }
 
@@ -1361,7 +1880,7 @@ export async function deleteSiteImageDoc(
   if (!db) {
     throw new Error("Firebase is not configured.");
   }
-  if (img.source === "upload" && img.storagePath && storage) {
+  if (img.storagePath && storage) {
     try {
       await deleteObject(ref(storage, img.storagePath));
     } catch {
@@ -1373,38 +1892,6 @@ export async function deleteSiteImageDoc(
     await deleteDoc(doc(db, SITE_IMAGES_COL, img.id));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, path);
-  }
-}
-
-export async function bulkAddSiteImagesDoc(
-  items: ReadonlyArray<{ url: string; category: SiteImageCategory; altText: string; placement?: string; sortOrder: number }>,
-): Promise<number> {
-  if (!db || items.length === 0) return 0;
-  const batch = writeBatch(db);
-  let count = 0;
-  for (const item of items.slice(0, 50)) {
-    const safeUrl = sanitizeExternalUrl(item.url);
-    const altText = clampStr(item.altText, 300);
-    if (!safeUrl || !altText) continue;
-    const newRef = doc(collection(db, SITE_IMAGES_COL));
-    batch.set(newRef, {
-      url: safeUrl,
-      source: "link",
-      category: VALID_SITE_IMAGE_CATS.has(item.category) ? item.category : "gallery",
-      altText,
-      placement: clampStr(item.placement ?? "", 120),
-      active: true,
-      sortOrder: Math.max(0, Math.min(100000, Math.round(item.sortOrder))),
-      createdAt: serverTimestamp(),
-    });
-    count += 1;
-  }
-  if (count === 0) return 0;
-  try {
-    await batch.commit();
-    return count;
-  } catch (err) {
-    handleFirestoreError(err, OperationType.CREATE, SITE_IMAGES_COL);
   }
 }
 
@@ -1473,6 +1960,7 @@ export async function reorderSiteImagesDoc(
 // ---------------------------------------------------------------------------
 export async function logAuditEvent(params: {
   actor: User | null;
+  actorName?: string;
   action: string;
   entityType: AuditEntityType;
   entityId: string;
@@ -1483,6 +1971,7 @@ export async function logAuditEvent(params: {
   try {
     await addDoc(collection(db, AUDIT_LOG_COL), {
       actorUid: clampStr(params.actor.uid, 128),
+      actorName: clampStr(params.actorName || params.actor.displayName || params.actor.email, 160),
       actorEmail: clampStr(params.actor.email, 200),
       action: clampStr(params.action, 120),
       entityType: params.entityType,
@@ -1517,6 +2006,7 @@ export function subscribeAuditLogs(
         return {
           id: d.id,
           actorUid: String(raw.actorUid ?? ""),
+          actorName: String(raw.actorName ?? ""),
           actorEmail: String(raw.actorEmail ?? ""),
           action: String(raw.action ?? ""),
           entityType: (raw.entityType as AuditEntityType) ?? "job",
@@ -1689,38 +2179,9 @@ export async function uploadReviewPhotoFile(
   file: Blob,
   fileName: string,
   onProgress?: (percent: number) => void,
+  onTask?: (task: UploadTask) => void,
 ): Promise<{ url: string; path: string }> {
-  if (!storage) {
-    throw new Error("Photo upload is unavailable right now. You can submit your review without a photo.");
-  }
-  const allowedTypes = new Set(["image/jpeg", "image/png", "image/webp"]);
-  const resolvedType = allowedTypes.has(file.type) ? file.type : "image/jpeg";
-  if (file.size <= 0 || file.size > REVIEW_PHOTO_MAX_BYTES) {
-    throw new Error("Photo must be non-empty and 3 MB or smaller.");
-  }
-  const safeName = sanitizeStorageFileName(fileName || "reviewer-photo.jpg");
-  const uploadId = generateRandomUploadId();
-  const storagePath = `reviewPhotos/${uploadId}/${safeName}`;
-  const storageRef = ref(storage, storagePath);
-  const task = uploadBytesResumable(storageRef, file, {
-    contentType: resolvedType,
-  });
-
-  await new Promise<void>((resolve, reject) => {
-    task.on(
-      "state_changed",
-      (snapshot) => {
-        if (snapshot.totalBytes > 0) {
-          onProgress?.(Math.round((snapshot.bytesTransferred / snapshot.totalBytes) * 100));
-        }
-      },
-      reject,
-      () => resolve(),
-    );
-  });
-
-  const url = await getDownloadURL(task.snapshot.ref);
-  return { url, path: storagePath };
+  return uploadImageToFolder("reviewPhotos", file, fileName || "reviewer-photo.jpg", onProgress, onTask);
 }
 
 export interface SubmitPublicReviewInput {

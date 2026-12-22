@@ -1,10 +1,4 @@
-import {
-  CONTACT_EMAIL_ARIA_LABEL,
-  CONTACT_MAILTO,
-  CONTACT_PHONE_ARIA_LABEL,
-  CONTACT_PHONE_DISPLAY,
-  CONTACT_PHONE_HREF,
-} from "../data/contact";
+import { CONTACT_CTA_LABEL, CONTACT_PAGE_PATH } from "../data/contact";
 import type { NavKey } from "../types";
 import { qs } from "../utils/dom";
 import { initThemeToggle, renderThemeToggleButton } from "./theme-toggle";
@@ -57,8 +51,7 @@ export function mountHeader(activePage: NavKey): void {
           ${navLinksHtml}
         </nav>
         <div class="header-actions">
-          <a href="${CONTACT_PHONE_HREF}" class="header-phone-link" aria-label="${CONTACT_PHONE_ARIA_LABEL}">${CONTACT_PHONE_DISPLAY}</a>
-          <a href="${CONTACT_MAILTO}" class="header-email-link" aria-label="${CONTACT_EMAIL_ARIA_LABEL}">Email us</a>
+          <a href="${CONTACT_PAGE_PATH}" class="header-email-link">${CONTACT_CTA_LABEL}</a>
           ${renderThemeToggleButton()}
           <button type="button" class="menu-toggle" data-menu-toggle aria-label="Open navigation menu" aria-expanded="false" aria-controls="mobile-nav-drawer">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
@@ -83,8 +76,7 @@ export function mountHeader(activePage: NavKey): void {
       <div class="mobile-nav-links">
         <a href="/" class="mobile-nav-link${activePage === "index" ? " is-active" : ""}">Home</a>
         ${mobileLinksHtml}
-        <a href="${CONTACT_PHONE_HREF}" class="mobile-nav-link" aria-label="${CONTACT_PHONE_ARIA_LABEL}">${CONTACT_PHONE_DISPLAY}</a>
-        <a href="${CONTACT_MAILTO}" class="mobile-nav-link mobile-email-link" aria-label="${CONTACT_EMAIL_ARIA_LABEL}">Email us</a>
+        <a href="${CONTACT_PAGE_PATH}" class="mobile-nav-link mobile-email-link">${CONTACT_CTA_LABEL}</a>
       </div>
     </nav>
   `;

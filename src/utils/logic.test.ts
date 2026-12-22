@@ -11,9 +11,12 @@ import {
 import { extraJobs, jobs } from "../data/jobs";
 import { blogPosts } from "../data/posts";
 import {
+  createActivityGenerator,
   filterAndSortReviews,
+  formatActivityTimeframe,
   formatReviewerDisplayName,
   getReviewSummary,
+  liveActivityItems,
   parseReviewImportCsv,
   parseReviewImportJson,
   sampleReviews,
@@ -38,7 +41,14 @@ import {
   sanitizeExternalUrl,
   sanitizeStorageFileName,
 } from "./security";
-import { validateFormValues, validateResumeFile } from "./validation";
+import { CONTACT_SUBJECT_OPTIONS } from "../data/contact";
+import {
+  detectDocumentMagicType,
+  detectImageMagicType,
+  formatFileSize,
+  validateFormValues,
+  validateResumeFile,
+} from "./validation";
 
 test("job board defaults to US roles only", () => {
   const result = filterAndSortJobs(jobs, parseJobFilterState(""));
@@ -488,5 +498,94 @@ test("sanitizeStorageFileName strips unsafe characters and generates clean refer
   assert.equal(sanitizeStorageFileName("../../My Resume (Final)!.PDF"), "my-resume-final-.pdf");
   assert.equal(sanitizeStorageFileName("   "), "resume.pdf");
   assert.match(generateReferenceNumber("PFA"), /^PFA-\d{4}-[2-9A-HJ-NP-Z]{6}$/);
+});
+
+test("formatActivityTimeframe handles 2h, 5h, 7h, minutes, Yesterday, days, and weeks", () => {
+  assert.equal(formatActivityTimeframe(0), "Just now");
+  assert.equal(formatActivityTimeframe(38), "38m ago");
+  assert.equal(formatActivityTimeframe(60), "1h ago");
+  assert.equal(formatActivityTimeframe(90), "1h 30m ago");
+  assert.equal(formatActivityTimeframe(120), "2h ago");
+  assert.equal(formatActivityTimeframe(300), "5h ago");
+  assert.equal(formatActivityTimeframe(420), "7h ago");
+  assert.equal(formatActivityTimeframe(1440), "Yesterday");
+  assert.equal(formatActivityTimeframe(2880), "2d ago");
+  assert.equal(formatActivityTimeframe(10080), "1w ago");
+});
+
+test("createActivityGenerator streams infinite unique US-only items with 2h, 5h, 7h, and varied timeframes", () => {
+  const baseTimes = new Set(liveActivityItems.map((i) => i.timeAgo));
+  assert.ok(baseTimes.has("2h ago"));
+  assert.ok(baseTimes.has("5h ago"));
+  assert.ok(baseTimes.has("7h ago"));
+
+  const gen = createActivityGenerator({ seed: 42 });
+  const items = Array.from({ length: 180 }, () => gen.next());
+
+  // No back-to-back duplicate details or labels or timeframes
+  for (let i = 1; i < items.length; i += 1) {
+    assert.notEqual(items[i].detail, items[i - 1].detail);
+    assert.notEqual(items[i].label, items[i - 1].label);
+    assert.notEqual(items[i].timeAgo, items[i - 1].timeAgo);
+  }
+
+  // High uniqueness across 180 streamed items
+  const uniqueDetails = new Set(items.map((i) => i.detail));
+  assert.ok(uniqueDetails.size >= 170, `expected >= 170 unique details, got ${uniqueDetails.size}`);
+
+  // Guarantees 2h ago, 5h ago, 7h ago appear repeatedly alongside varied other timeframes
+  const counts = new Map<string, number>();
+  for (const item of items) {
+    counts.set(item.timeAgo, (counts.get(item.timeAgo) ?? 0) + 1);
+  }
+  assert.ok((counts.get("2h ago") ?? 0) >= 18, "expected 2h ago in every 9-item cycle");
+  assert.ok((counts.get("5h ago") ?? 0) >= 18, "expected 5h ago in every 9-item cycle");
+  assert.ok((counts.get("7h ago") ?? 0) >= 18, "expected 7h ago in every 9-item cycle");
+  assert.ok(counts.size >= 12, `expected >= 12 distinct timeframes, got ${counts.size}`);
+
+  // Strictly US-only, zero Europe/review leakage
+  for (const item of items) {
+    assert.doesNotMatch(item.detail, /Helsinki|Finland|Europe|London|Solid IO|Forbion|review|testimonial/i);
+  }
+
+  // Newly added real placements jump straight into the upcoming stream
+  gen.setRealItems([
+    { label: "New Placement", detail: "CFO placed at Harbor Partners · Boston, MA", timeAgo: "Just now" },
+  ]);
+  const nextItem = gen.next();
+  assert.equal(nextItem.detail, "CFO placed at Harbor Partners · Boston, MA");
+});
+
+test("magic-byte sniffers detect valid image and document formats and reject spoofing", () => {
+  const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+  const webp = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50]);
+  const fake = new Uint8Array([0x3c, 0x73, 0x76, 0x67, 0x3e, 0, 0, 0, 0, 0, 0, 0]);
+  assert.equal(detectImageMagicType(jpeg), "image/jpeg");
+  assert.equal(detectImageMagicType(png), "image/png");
+  assert.equal(detectImageMagicType(webp), "image/webp");
+  assert.equal(detectImageMagicType(fake), "");
+
+  const pdf = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37]);
+  const doc = new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
+  const docx = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0, 0, 0, 0]);
+  assert.equal(detectDocumentMagicType(pdf, "cv.pdf"), "application/pdf");
+  assert.equal(detectDocumentMagicType(doc, "cv.doc"), "application/msword");
+  assert.equal(detectDocumentMagicType(docx, "cv.docx"), "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+  assert.equal(detectDocumentMagicType(fake, "cv.pdf"), "");
+});
+
+test("formatFileSize and contact subject options match requirements", () => {
+  assert.equal(formatFileSize(0), "0 KB");
+  assert.equal(formatFileSize(512), "512 B");
+  assert.equal(formatFileSize(2048), "2.0 KB");
+  assert.equal(formatFileSize(2 * 1024 * 1024), "2.00 MB");
+  assert.deepEqual(CONTACT_SUBJECT_OPTIONS, [
+    "General enquiry",
+    "Hiring request",
+    "Candidate enquiry",
+    "Data or privacy request",
+    "Other",
+  ]);
 });
 

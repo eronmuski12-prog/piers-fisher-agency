@@ -1,4 +1,3 @@
-import { CONTACT_PHONE_DISPLAY } from "./contact";
 import { contactFaqs } from "./faqs";
 import type { SiteContentDoc } from "../types";
 
@@ -27,7 +26,6 @@ export const DEFAULT_SITE_CONTENT: SiteContentDoc = {
   heroHeadlineBottom: "Talent",
   heroTagline:
     "Find vetted C-suite executives, in-demand US opportunities, and the search partners you need to build standout leadership teams.",
-  contactPhone: CONTACT_PHONE_DISPLAY,
   contactAddressLine1: "450 Park Avenue, Suite 1800",
   contactAddressLine2: "New York, NY 10022",
   internationalCountries:

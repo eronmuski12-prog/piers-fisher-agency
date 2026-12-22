@@ -12,14 +12,7 @@ import { bindValidatedForm } from "../components/form-validation";
 import { mountHeader } from "../components/header";
 import { initPreloader } from "../components/preloader";
 import { initParallax, initReveal } from "../components/reveal";
-import {
-  CONTACT_EMAIL,
-  CONTACT_EMAIL_ARIA_LABEL,
-  CONTACT_MAILTO,
-  CONTACT_PHONE_ARIA_LABEL,
-  CONTACT_PHONE_DISPLAY,
-  CONTACT_PHONE_HREF,
-} from "../data/contact";
+import { CONTACT_PAGE_PATH, FORM_CONFIRMATION_MESSAGE } from "../data/contact";
 import { createImagePicker, renderImageHtml } from "../data/images";
 import { getReadableFirebaseError, isFirebaseConfigured } from "../lib/firebase";
 import { submitMessageDoc } from "../lib/firestore-service";
@@ -312,8 +305,7 @@ function renderEmployersPage(): void {
             </div>
             <p class="form-email-note">
               By submitting, you agree to our <a href="/privacy">Privacy Notice</a>.
-              Prefer to call? <a href="${CONTACT_PHONE_HREF}" aria-label="${CONTACT_PHONE_ARIA_LABEL}">${CONTACT_PHONE_DISPLAY}</a>.
-              Prefer email? Write to <a href="${CONTACT_MAILTO}" aria-label="${CONTACT_EMAIL_ARIA_LABEL}">${CONTACT_EMAIL}</a>.
+              For general questions, use our <a href="${CONTACT_PAGE_PATH}">contact form</a>.
             </p>
             <div class="form-status" data-form-status role="status" aria-live="polite" hidden></div>
           </form>
@@ -340,6 +332,7 @@ function renderEmployersPage(): void {
     bindValidatedForm({
       form,
       rateLimitKey: "employer-form",
+      draftKey: "pf-draft-employer",
       rules: {
         name: { required: true, minLength: 2, label: "Your name" },
         company: { required: true, minLength: 2, label: "Company" },
@@ -372,8 +365,7 @@ function renderEmployersPage(): void {
         }
       },
       successTitle: "Hiring brief submitted.",
-      successMessage:
-        "Thank you. A managing partner will respond within one business day to schedule a confidential intake call.",
+      successMessage: FORM_CONFIRMATION_MESSAGE,
     });
   }
 }

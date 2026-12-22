@@ -12,25 +12,30 @@ import { mountHeader } from "../components/header";
 import { initPreloader } from "../components/preloader";
 import { initParallax, initReveal } from "../components/reveal";
 import {
-  CONTACT_EMAIL,
-  CONTACT_EMAIL_ARIA_LABEL,
-  CONTACT_MAILTO,
-  CONTACT_PHONE_ARIA_LABEL,
-  CONTACT_PHONE_DISPLAY,
-  CONTACT_PHONE_HREF,
+  CONTACT_SUBJECT_OPTIONS,
+  FORM_CONFIRMATION_MESSAGE,
 } from "../data/contact";
 import { contactFaqs } from "../data/faqs";
 import { createImagePicker, renderImageHtml } from "../data/images";
 import { getReadableFirebaseError, isFirebaseConfigured } from "../lib/firebase";
 import { submitMessageDoc, subscribeSiteContent } from "../lib/firestore-service";
-import { onReady, qs } from "../utils/dom";
+import { escapeHtml, onReady, qs } from "../utils/dom";
 import { renderHoneypotFieldHtml } from "../utils/security";
+
+function makeInquiryRef(): string {
+  const stamp = new Date().toISOString().slice(2, 10).replace(/-/g, "");
+  const rand = Math.random().toString(36).slice(2, 6).toUpperCase();
+  return `PF-MSG-${stamp}-${rand}`;
+}
 
 function renderContactPage(): void {
   const root = qs("#main-content");
   if (!root) {
     return;
   }
+
+  const params = new URLSearchParams(window.location.search);
+  const preselectedSubject = params.get("subject") ?? "";
 
   const picker = createImagePicker();
   const heroBg = picker.pick("skylines");
@@ -41,6 +46,11 @@ function renderContactPage(): void {
     ["boardrooms", "skylines", "coworkingSpaces", "interviews", "handshakes", "mentoring", "conferences", "cityScenes"],
     8,
   );
+
+  const subjectOptionsHtml = CONTACT_SUBJECT_OPTIONS.map((opt) => {
+    const selected = opt.toLowerCase() === preselectedSubject.toLowerCase() ? " selected" : "";
+    return `<option value="${escapeHtml(opt)}"${selected}>${escapeHtml(opt)}</option>`;
+  }).join("");
 
   root.innerHTML = `
     <section class="page-hero">
@@ -54,10 +64,10 @@ function renderContactPage(): void {
       <div class="page-hero-scrim" aria-hidden="true"></div>
       <div class="container page-hero-content">
         <p class="page-hero-kicker">Contact Us</p>
-        <h1 class="page-hero-title">Speak directly with our US headquarters.</h1>
+        <h1 class="page-hero-title">Send us a message.</h1>
         <p class="page-hero-sub">
           Confidential inquiries regarding executive mandates, talent advisory, or senior career
-          transitions are answered within one business day.
+          transitions are answered within one business day using the details you provide.
         </p>
       </div>
     </section>
@@ -71,72 +81,19 @@ function renderContactPage(): void {
           <div class="contact-image-scrim" aria-hidden="true"></div>
           <div class="contact-image-info">
             <p class="page-hero-kicker" style="margin:0;">United States Headquarters</p>
-            <h2 style="color:var(--text-on-dark);font-size:2rem;">450 Park Avenue, Suite 1800</h2>
+            <h2 style="color:var(--text-on-dark);font-size:2rem;" data-contact-addr-1>450 Park Avenue, Suite 1800</h2>
             <p style="color:var(--text-on-dark-muted);">
-              New York, NY 10022<br />
+              <span data-contact-addr-2>New York, NY 10022</span><br />
               Monday – Friday &middot; 8:00 AM – 6:30 PM ET
             </p>
-            <div class="meta-line meta-line-light">
-              <a href="${CONTACT_PHONE_HREF}" aria-label="${CONTACT_PHONE_ARIA_LABEL}">${CONTACT_PHONE_DISPLAY}</a>
-              <span aria-hidden="true">&middot;</span>
-              <a href="${CONTACT_MAILTO}" class="email-inline-link" aria-label="${CONTACT_EMAIL_ARIA_LABEL}">${CONTACT_EMAIL}</a>
-            </div>
             <p style="color:var(--text-on-dark-muted);font-size:0.86rem;margin-top:0.35rem;">
-              Regional offices in Chicago, Boston, and San Francisco. Cross-border mandates also
-              supported across the UK, Canada, Europe, and APAC upon request.
+              Regional offices in Chicago, Boston, and San Francisco.
             </p>
           </div>
         </div>
 
         <div class="contact-form-panel" data-reveal="right">
-          <div class="email-callout-box" aria-label="Direct email contact">
-            <div class="email-callout-info">
-              <span class="meta-line">Direct Partner Email</span>
-              <a href="${CONTACT_MAILTO}" class="email-callout-address" aria-label="${CONTACT_EMAIL_ARIA_LABEL}">${CONTACT_EMAIL}</a>
-            </div>
-            <div class="email-callout-actions">
-              <button
-                type="button"
-                class="copy-email-btn"
-                data-copy-email
-                aria-label="Copy email address"
-                title="Copy email"
-              >
-                <svg
-                  class="copy-icon copy-icon-copy"
-                  width="20"
-                  height="20"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="1.8"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  aria-hidden="true"
-                >
-                  <rect x="9" y="9" width="11" height="11" rx="2.5"></rect>
-                  <path d="M7.5 15h-1A2.5 2.5 0 0 1 4 12.5v-6A2.5 2.5 0 0 1 6.5 4h6A2.5 2.5 0 0 1 15 6.5v1"></path>
-                </svg>
-                <svg
-                  class="copy-icon copy-icon-check"
-                  width="20"
-                  height="20"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  aria-hidden="true"
-                >
-                  <polyline points="20 6 9 17 4 12"></polyline>
-                </svg>
-              </button>
-              <span class="sr-only" data-copy-status role="status" aria-live="polite"></span>
-            </div>
-          </div>
-
-          <p class="section-kicker" style="margin-bottom:0.35rem;">Send a Message</p>
+          <p class="section-kicker" style="margin-bottom:0.35rem;">Send us a message</p>
           <h2 style="font-size:2rem;margin-bottom:1.25rem;">How can we assist you?</h2>
           <form id="contact-form" novalidate>
             ${renderHoneypotFieldHtml("contact")}
@@ -155,18 +112,14 @@ function renderContactPage(): void {
 
             <div class="form-grid form-grid-2" style="margin-top:1rem;">
               <div class="form-field">
-                <label for="contact-phone" class="form-label">Phone</label>
+                <label for="contact-phone" class="form-label">Phone (optional)</label>
                 <input id="contact-phone" name="phone" class="form-input" type="tel" />
                 <span class="form-error" data-error-for="phone" hidden></span>
               </div>
               <div class="form-field">
-                <label for="contact-topic" class="form-label">Inquiry type</label>
-                <select id="contact-topic" name="topic" class="form-select">
-                  <option value="Executive Search">Hiring / Executive Search</option>
-                  <option value="Candidate Inquiry">Senior Candidate Inquiry</option>
-                  <option value="Interim Talent">Interim / Contract Staffing</option>
-                  <option value="Talent Consulting">Compensation &amp; Advisory</option>
-                  <option value="Media">Press / General</option>
+                <label for="contact-topic" class="form-label">Subject *</label>
+                <select id="contact-topic" name="topic" class="form-select" required>
+                  ${subjectOptionsHtml}
                 </select>
               </div>
             </div>
@@ -178,11 +131,11 @@ function renderContactPage(): void {
             </div>
 
             <div style="margin-top:1.25rem;">
-              <button type="submit" class="btn btn-primary btn-full">Send Inquiry</button>
+              <button type="submit" class="btn btn-primary btn-full">Send Message</button>
             </div>
             <p class="form-email-note">
               By submitting, you agree to our <a href="/privacy">Privacy Notice</a>.
-              Or email us at <a href="${CONTACT_MAILTO}" aria-label="${CONTACT_EMAIL_ARIA_LABEL}">${CONTACT_EMAIL}</a>.
+              Your draft is saved locally in your browser until submitted.
             </p>
             <div class="form-status" data-form-status role="status" aria-live="polite" hidden></div>
           </form>
@@ -256,47 +209,12 @@ function renderContactPage(): void {
 
   initAccordions(root);
 
-  const copyBtn = qs<HTMLButtonElement>("[data-copy-email]");
-  const copyStatus = qs<HTMLElement>("[data-copy-status]");
-  let copyTimer = 0;
-  copyBtn?.addEventListener("click", async () => {
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(CONTACT_EMAIL);
-      } else {
-        throw new Error("Clipboard API unavailable");
-      }
-    } catch {
-      const temp = document.createElement("textarea");
-      temp.value = CONTACT_EMAIL;
-      temp.setAttribute("readonly", "");
-      temp.style.position = "absolute";
-      temp.style.left = "-9999px";
-      document.body.appendChild(temp);
-      temp.select();
-      document.execCommand("copy");
-      temp.remove();
-    }
-    copyBtn.classList.add("is-copied");
-    copyBtn.title = "Copied";
-    if (copyStatus) {
-      copyStatus.textContent = "";
-      window.requestAnimationFrame(() => {
-        copyStatus.textContent = "Email address copied";
-      });
-    }
-    window.clearTimeout(copyTimer);
-    copyTimer = window.setTimeout(() => {
-      copyBtn.classList.remove("is-copied");
-      copyBtn.title = "Copy email";
-      if (copyStatus) {
-        copyStatus.textContent = "";
-      }
-    }, 2000);
-  });
-
   const faqHost = qs<HTMLElement>("[data-contact-faq-host]");
+  const addr1El = qs<HTMLElement>("[data-contact-addr-1]");
+  const addr2El = qs<HTMLElement>("[data-contact-addr-2]");
   subscribeSiteContent((content) => {
+    if (addr1El) addr1El.textContent = content.contactAddressLine1;
+    if (addr2El) addr2El.textContent = content.contactAddressLine2;
     if (faqHost && content.faqs.length > 0) {
       faqHost.innerHTML = renderAccordionHtml(content.faqs, "faq");
       initAccordions(faqHost);
@@ -308,6 +226,7 @@ function renderContactPage(): void {
     bindValidatedForm({
       form,
       rateLimitKey: "contact-form",
+      draftKey: "pf-draft-contact",
       rules: {
         name: { required: true, minLength: 2, label: "Full name" },
         email: { required: true, email: true, label: "Email" },
@@ -318,6 +237,7 @@ function renderContactPage(): void {
         if (!isFirebaseConfigured) {
           throw new Error(getReadableFirebaseError(null));
         }
+        const refCode = makeInquiryRef();
         try {
           await submitMessageDoc({
             type: "contact",
@@ -326,20 +246,20 @@ function renderContactPage(): void {
             email: (values.email ?? "").trim(),
             phone: (values.phone ?? "").trim(),
             company: "",
-            topic: (values.topic ?? "Executive Search").trim(),
-            roleTitle: "",
+            topic: (values.topic ?? "General enquiry").trim(),
+            roleTitle: refCode,
             engagementModel: "",
             body: (values.message ?? "").trim(),
             website: "",
             createdAt: Date.now(),
           });
+          return refCode;
         } catch (err) {
           throw new Error(getReadableFirebaseError(err));
         }
       },
-      successTitle: "Message sent.",
-      successMessage:
-        "Thank you for contacting Piers Fisher Agency. A partner will follow up within one business day.",
+      successTitle: "Message received.",
+      successMessage: FORM_CONFIRMATION_MESSAGE,
     });
   }
 }

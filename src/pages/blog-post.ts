@@ -9,13 +9,6 @@ import { mountFooter } from "../components/footer";
 import { mountHeader } from "../components/header";
 import { initPreloader } from "../components/preloader";
 import { initParallax, initReveal } from "../components/reveal";
-import {
-  CONTACT_EMAIL_ARIA_LABEL,
-  CONTACT_MAILTO,
-  CONTACT_PHONE_ARIA_LABEL,
-  CONTACT_PHONE_DISPLAY,
-  CONTACT_PHONE_HREF,
-} from "../data/contact";
 import { createImagePicker, getImage, renderImageHtml } from "../data/images";
 import { blogPosts } from "../data/posts";
 import { subscribeSiteImages } from "../lib/firestore-service";
@@ -145,8 +138,6 @@ function renderBlogPostPage(): void {
         <h2 class="parallax-title">Benchmark your next leadership hire against live US market data.</h2>
         <div class="hero-ctas" style="justify-content:center;">
           <a href="/contact" class="btn btn-gold">Speak With a Partner</a>
-          <a href="${CONTACT_PHONE_HREF}" class="btn btn-outline-light" aria-label="${CONTACT_PHONE_ARIA_LABEL}">${CONTACT_PHONE_DISPLAY}</a>
-          <a href="${CONTACT_MAILTO}" class="btn btn-outline-light" aria-label="${CONTACT_EMAIL_ARIA_LABEL}">Email us</a>
         </div>
       </div>
     </section>
@@ -180,14 +171,10 @@ function renderBlogPostPage(): void {
     if (heroImg && heroOverride) {
       const safe = sanitizeExternalUrl(heroOverride.url);
       if (safe) {
-        const probe = new Image();
-        probe.onload = () => {
-          heroImg.src = safe;
-          heroImg.removeAttribute("srcset");
-          heroImg.alt = heroOverride.altText || post.title;
-          heroImg.dataset.lightboxSrc = safe;
-        };
-        probe.src = safe;
+        heroImg.src = safe;
+        heroImg.removeAttribute("srcset");
+        heroImg.alt = heroOverride.altText || post.title;
+        heroImg.dataset.lightboxSrc = safe;
       }
     }
 
@@ -195,13 +182,9 @@ function renderBlogPostPage(): void {
       const item = blogImgs[(postIdx + idx + 1) % blogImgs.length];
       const safe = item ? sanitizeExternalUrl(item.url) : "";
       if (!safe) return;
-      const probe = new Image();
-      probe.onload = () => {
-        img.src = safe;
-        img.removeAttribute("srcset");
-        if (item?.altText) img.alt = item.altText;
-      };
-      probe.src = safe;
+      img.src = safe;
+      img.removeAttribute("srcset");
+      if (item?.altText) img.alt = item.altText;
     });
   });
 }

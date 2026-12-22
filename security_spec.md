@@ -1,15 +1,15 @@
 # Piers Fisher Agency — Security Specification
 
 ## 1. Core Data Invariants
-1. **Admin Authority**: Administrative access is granted only to a signed-in user with `request.auth.token.email_verified == true` who either matches the bootstrapped partner email (`eronmuski12@gmail.com`) or has a document at `/admins/{request.auth.uid}`. Never grant privileges to "any signed-in user".
-2. **PII Isolation**: `/applications/{applicationId}` and `/messages/{messageId}` store emails, phone numbers, compliance answers, and notes. Public users may only `create` valid submissions with `status == 'New'` (applications) and `read == false`. `get`, `list`, `update`, and `delete` are strictly admin-only.
-3. **Public Catalog Read Integrity**: `/jobs/{jobId}`, `/placements/{placementId}`, and `/siteContent/{docId}` are readable by the public, and writable only by verified admins using strict schema validators.
+1. **Admin Authority**: Administrative access is granted only to a signed-in user whose UID has an active document at `/admins/{request.auth.uid}` (`active == true`). Owners (`role == "owner"`) manage the team, permanent deletes, and CSV exports; members (`role == "member"`) manage records without permanent deletes or team management. Never grant privileges to "any signed-in user" or to a hardcoded email.
+2. **PII Isolation**: `/applications/{applicationId}`, `/messages/{messageId}`, and `/resumeUploads/{uploadId}` store emails, phone numbers, compliance answers, and notes. Public users may only `create` valid submissions with `status == 'New'` (applications) and `read == false`. `get`, `list`, `update`, and `delete` are strictly active-admin-only (with permanent deletes restricted to owners).
+3. **Public Catalog Read Integrity**: `/jobs/{jobId}`, `/placements/{placementId}`, `/reviews/{reviewId}`, `/siteImages/{imageId}`, and `/siteContent/{docId}` are readable by the public, and writable only by active admins using strict schema validators.
 4. **Temporal Integrity & Immutability**: Server timestamps (`request.time`) are mandatory for `createdAt` on creation and `updatedAt` on mutation. `createdAt` cannot be modified after creation.
 5. **Path Hardening & Key Strictness**: Single-document operations validate `isValidId(id)`. Every `create` enforces `hasAll` + `hasOnly`. Every `update` wraps `isValid[Entity](incoming())` and checks `diff(existing()).affectedKeys().hasOnly(...)`.
-6. **Honeypot Protection**: Public `applications` and `messages` creates reject any non-empty `website` field.
+6. **Honeypot Protection**: Public `applications`, `messages`, and `resumeUploads` creates reject any non-empty `website` field.
 
 ## 2. The "Dirty Dozen" Attack Payloads (All Must Return PERMISSION_DENIED)
-1. **Spoofed Admin Email**: Auth token has `email: "eronmuski12@gmail.com"` with `email_verified: false` attempting `GET /applications/abc`.
+1. **Inactive or Removed Team Member**: Signed-in user whose `/admins/{uid}` document is missing or has `active: false` attempting `GET /applications/abc`.
 2. **Unauthenticated PII Read**: Unauthenticated client attempting `LIST /applications` or `GET /messages/msg1`.
 3. **Self-Assigned Admin Doc**: Signed-in non-admin attempting `CREATE /admins/{uid}` with `{ role: "admin" }`.
 4. **Application Status Skip**: Public applicant creating `/applications/app1` with `status: "Placed"` or `read: true`.

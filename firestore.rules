@@ -29,24 +29,26 @@ service cloud.firestore {
         && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
-    function isVerifiedEmail() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+    // Multi-team RBAC backed by /admins/{uid} documents.
+    // Works for email/password team members without requiring email verification first.
+    function adminPath(uid) {
+      return /databases/$(database)/documents/admins/$(uid);
     }
 
-    // Bootstrapped admin email (requires verified email claim to block spoofing)
-    // plus UID documents inside /admins/{uid} managed via Console/Admin SDK.
-    function isBootstrappedAdmin() {
-      return isVerifiedEmail()
-        && request.auth.token.email == 'eronmuski12@gmail.com';
+    function hasAdminDoc() {
+      return isSignedIn() && exists(adminPath(request.auth.uid));
     }
 
-    function isAdminsDocAdmin() {
-      return isVerifiedEmail()
-        && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    function adminDoc() {
+      return get(adminPath(request.auth.uid)).data;
     }
 
     function isAdmin() {
-      return isBootstrappedAdmin() || isAdminsDocAdmin();
+      return hasAdminDoc() && adminDoc().active == true;
+    }
+
+    function isOwner() {
+      return isAdmin() && adminDoc().role == 'owner';
     }
 
     function isStr(val, minLen, maxLen) {
@@ -89,21 +91,26 @@ service cloud.firestore {
           'salaryLabel', 'postedDate', 'status', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'title', 'company', 'companyName', 'companyOverview', 'companyLogoUrl',
-          'industry', 'location', 'region', 'type', 'employmentType', 'workMode',
-          'salaryMin', 'salaryMax', 'salaryCurrency', 'salaryUnit', 'salaryNote', 'salaryLabel',
+          'slug', 'title', 'company', 'companyName', 'companyOverview', 'companyLogoUrl',
+          'companyLogoStoragePath',
+          'industry', 'location', 'locationNote', 'region', 'type', 'employmentType',
+          'employmentNote', 'workMode',
+          'salaryMin', 'salaryMax', 'salaryCurrency', 'salaryUnit', 'salaryNote',
+          'salaryLabel', 'salaryDisplay',
           'postedDate', 'applicationDeadline', 'urgency', 'status',
           'filledAt', 'filledNote', 'placementId', 'archived', 'archivedAt',
-          'featured', 'imageKey', 'jobImageUrl', 'summary', 'roleOverview',
+          'featured', 'imageKey', 'jobImageUrl', 'jobImageStoragePath', 'summary', 'roleOverview',
           'responsibilities', 'requirements', 'requiredQualifications',
           'requiredExperience', 'preferredQualifications', 'competenciesExpected',
-          'sample', 'createdAt', 'updatedAt'
+          'additionalSections', 'sample', 'createdAt', 'updatedAt'
         ])
+        && isOptStr(data, 'slug', 200)
         && isStr(data.title, 1, 200)
         && isStr(data.company, 1, 200)
         && isStr(data.companyName, 1, 200)
-        && isOptStr(data, 'companyOverview', 3000)
+        && isOptStr(data, 'companyOverview', 5000)
         && isOptStr(data, 'companyLogoUrl', 600)
+        && isOptStr(data, 'companyLogoStoragePath', 400)
         && data.industry in [
           'Financial Services',
           'Technology',
@@ -116,9 +123,11 @@ service cloud.firestore {
           'Biotech and Biopharma'
         ]
         && isStr(data.location, 1, 200)
+        && isOptStr(data, 'locationNote', 300)
         && data.region in ['US', 'International']
         && data.type in ['Executive Search', 'Permanent', 'Contract', 'Advisory']
         && isOptStr(data, 'employmentType', 100)
+        && isOptStr(data, 'employmentNote', 200)
         && data.workMode in ['On-site', 'Hybrid', 'Remote', 'Remote, with regular travel required']
         && data.salaryMin is number && data.salaryMin >= 0 && data.salaryMin <= 50000000
         && data.salaryMax is number && data.salaryMax >= 0 && data.salaryMax <= 50000000
@@ -126,10 +135,11 @@ service cloud.firestore {
         && data.salaryUnit in ['year', 'hour']
         && isOptStr(data, 'salaryNote', 300)
         && isStr(data.salaryLabel, 1, 160)
+        && isOptStr(data, 'salaryDisplay', 160)
         && isStr(data.postedDate, 4, 40)
         && isOptStr(data, 'applicationDeadline', 40)
         && (!('urgency' in data) || data.urgency in ['Standard', 'Urgent', 'Critical'])
-        && data.status in ['open', 'filled', 'on_hold', 'closed']
+        && data.status in ['draft', 'open', 'filled', 'on_hold', 'closed']
         && (!('filledAt' in data) || data.filledAt == null || data.filledAt is timestamp)
         && isOptStr(data, 'filledNote', 600)
         && isOptStr(data, 'placementId', 128)
@@ -138,16 +148,28 @@ service cloud.firestore {
         && (!('featured' in data) || data.featured is bool)
         && isOptStr(data, 'imageKey', 80)
         && isOptStr(data, 'jobImageUrl', 600)
+        && isOptStr(data, 'jobImageStoragePath', 400)
         && isOptStr(data, 'summary', 5000)
         && isOptStr(data, 'roleOverview', 5000)
-        && isOptStringList(data, 'responsibilities', 40)
-        && isOptStringList(data, 'requirements', 40)
-        && isOptStringList(data, 'requiredQualifications', 40)
-        && isOptStringList(data, 'requiredExperience', 40)
-        && isOptStringList(data, 'preferredQualifications', 40)
-        && isOptStringList(data, 'competenciesExpected', 40)
+        && isOptStringList(data, 'responsibilities', 60)
+        && isOptStringList(data, 'requirements', 60)
+        && isOptStringList(data, 'requiredQualifications', 60)
+        && isOptStringList(data, 'requiredExperience', 60)
+        && isOptStringList(data, 'preferredQualifications', 60)
+        && isOptStringList(data, 'competenciesExpected', 60)
+        && isOptMapList(data, 'additionalSections', 20)
         && (!('sample' in data) || data.sample is bool)
         && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidJobPrivate(data, jobId) {
+      return data.keys().hasAll(['jobId', 'internalNotes', 'descriptionRaw', 'parseWarnings', 'updatedAt'])
+        && data.keys().hasOnly(['jobId', 'internalNotes', 'descriptionRaw', 'parseWarnings', 'updatedAt'])
+        && data.jobId == jobId
+        && isStr(data.internalNotes, 0, 15000)
+        && isStr(data.descriptionRaw, 0, 40000)
+        && isOptMapList(data, 'parseWarnings', 50)
         && data.updatedAt is timestamp;
     }
 
@@ -339,17 +361,59 @@ service cloud.firestore {
           'entityId', 'entityLabel', 'createdAt'
         ])
         && data.keys().hasOnly([
-          'actorUid', 'actorEmail', 'action', 'entityType',
+          'actorUid', 'actorName', 'actorEmail', 'action', 'entityType',
           'entityId', 'entityLabel', 'details', 'createdAt'
         ])
         && isStr(data.actorUid, 1, 128)
+        && isOptStr(data, 'actorName', 160)
         && isValidEmail(data.actorEmail)
         && isStr(data.action, 1, 120)
-        && data.entityType in ['job', 'placement', 'siteImage', 'application', 'message', 'siteContent', 'review']
+        && data.entityType in ['job', 'placement', 'siteImage', 'application', 'message', 'siteContent', 'review', 'team']
         && isStr(data.entityId, 0, 128)
         && isStr(data.entityLabel, 0, 240)
         && isOptStr(data, 'details', 600)
         && data.createdAt is timestamp;
+    }
+
+    function isValidAdminMember(data) {
+      return data.keys().hasAll(['name', 'email', 'role', 'active', 'createdAt', 'createdBy'])
+        && data.keys().hasOnly(['name', 'email', 'role', 'active', 'createdAt', 'createdBy', 'lastLoginAt'])
+        && isStr(data.name, 1, 160)
+        && isValidEmail(data.email)
+        && data.role in ['owner', 'member']
+        && data.active is bool
+        && data.createdAt is timestamp
+        && isStr(data.createdBy, 1, 128)
+        && (!('lastLoginAt' in data) || data.lastLoginAt == null || data.lastLoginAt is timestamp);
+    }
+
+    function isValidResumeUpload(data) {
+      return data.keys().hasAll([
+          'referenceNumber', 'resumeUrl', 'resumeFileName', 'resumeContentType',
+          'resumeSizeBytes', 'resumeStoragePath', 'read', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'referenceNumber', 'resumeUrl', 'resumeFileName', 'resumeContentType',
+          'resumeSizeBytes', 'resumeStoragePath', 'matchedApplicationId', 'read',
+          'website', 'createdAt', 'updatedAt'
+        ])
+        && isHoneypotEmpty(data)
+        && isStr(data.referenceNumber, 3, 40)
+        && data.referenceNumber.matches('^[A-Z0-9\\-]+$')
+        && isStr(data.resumeUrl, 1, 1200)
+        && data.resumeUrl.matches('^https?://.+')
+        && isStr(data.resumeFileName, 3, 260)
+        && data.resumeContentType in [
+          'application/pdf',
+          'application/msword',
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+        ]
+        && data.resumeSizeBytes is number && data.resumeSizeBytes > 0 && data.resumeSizeBytes <= 5242880
+        && isStr(data.resumeStoragePath, 8, 400)
+        && isOptStr(data, 'matchedApplicationId', 128)
+        && data.read is bool
+        && data.createdAt is timestamp
+        && (!('updatedAt' in data) || data.updatedAt is timestamp);
     }
 
     function isValidReview(data, isAdminWrite) {
@@ -404,7 +468,7 @@ service cloud.firestore {
     function isValidSiteContent(data) {
       return data.keys().hasAll([
           'heroEyebrow', 'heroHeadlineTop', 'heroHeadlineMid', 'heroHeadlineBottom',
-          'heroTagline', 'contactPhone', 'contactAddressLine1', 'contactAddressLine2',
+          'heroTagline', 'contactAddressLine1', 'contactAddressLine2',
           'internationalCountries', 'stats', 'targetRoles', 'faqs', 'updatedAt'
         ])
         && data.keys().hasOnly([
@@ -418,7 +482,7 @@ service cloud.firestore {
         && isStr(data.heroHeadlineMid, 0, 160)
         && isStr(data.heroHeadlineBottom, 0, 160)
         && isStr(data.heroTagline, 0, 600)
-        && isStr(data.contactPhone, 0, 60)
+        && isOptStr(data, 'contactPhone', 60)
         && isStr(data.contactAddressLine1, 0, 200)
         && isStr(data.contactAddressLine2, 0, 200)
         && isStr(data.internationalCountries, 0, 400)
@@ -437,73 +501,105 @@ service cloud.firestore {
     // Collection Match Blocks (Evaluation order: Auth -> Static -> Relational)
     // -------------------------------------------------------------------------
 
-    // Admin UID registry (Console / Admin SDK managed only)
+    // Admin team registry: owners have full CRUD/list; active members can read own doc and update lastLoginAt only.
     match /admins/{adminUid} {
-      allow get: if isSignedIn() && isValidId(adminUid) && request.auth.uid == adminUid;
-      allow list: if false;
-      allow create, update, delete: if false;
+      allow get: if isValidId(adminUid) && (
+        (isSignedIn() && request.auth.uid == adminUid)
+        || isOwner()
+      );
+      allow list: if isOwner();
+      allow create: if isValidId(adminUid) && isOwner() && isValidAdminMember(incoming());
+      allow update: if isValidId(adminUid) && (
+        (isOwner() && isValidAdminMember(incoming()))
+        || (
+          isSignedIn()
+          && request.auth.uid == adminUid
+          && existing().active == true
+          && incoming().diff(existing()).affectedKeys().hasOnly(['lastLoginAt'])
+          && incoming().lastLoginAt == request.time
+        )
+      );
+      allow delete: if isValidId(adminUid) && isOwner();
     }
 
-    // Public job mandates: public read, verified admin write only
+    // Public job mandates: public read ONLY for open/filled roles; active admin create/update; owner-only delete.
     match /jobs/{jobId} {
-      allow get: if isValidId(jobId);
-      allow list: if true;
-      allow create: if isVerifiedEmail()
+      allow get: if isValidId(jobId)
+        && (
+          existing().status in ['open', 'filled']
+          || isAdmin()
+        );
+      allow list: if resource.data.status in ['open', 'filled']
+        || isAdmin();
+      allow create: if isAdmin()
         && isValidId(jobId)
         && isValidJob(incoming())
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && isAdmin();
-      allow update: if isVerifiedEmail()
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
         && isValidId(jobId)
         && isValidJob(incoming())
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'title', 'company', 'companyName', 'companyOverview', 'companyLogoUrl',
-          'industry', 'location', 'region', 'type', 'employmentType', 'workMode',
-          'salaryMin', 'salaryMax', 'salaryCurrency', 'salaryUnit', 'salaryNote', 'salaryLabel',
+          'slug', 'title', 'company', 'companyName', 'companyOverview', 'companyLogoUrl',
+          'companyLogoStoragePath',
+          'industry', 'location', 'locationNote', 'region', 'type', 'employmentType',
+          'employmentNote', 'workMode',
+          'salaryMin', 'salaryMax', 'salaryCurrency', 'salaryUnit', 'salaryNote',
+          'salaryLabel', 'salaryDisplay',
           'postedDate', 'applicationDeadline', 'urgency', 'status',
           'filledAt', 'filledNote', 'placementId', 'archived', 'archivedAt',
-          'featured', 'imageKey', 'jobImageUrl', 'summary', 'roleOverview',
+          'featured', 'imageKey', 'jobImageUrl', 'jobImageStoragePath', 'summary', 'roleOverview',
           'responsibilities', 'requirements', 'requiredQualifications',
           'requiredExperience', 'preferredQualifications', 'competenciesExpected',
-          'sample', 'updatedAt'
-        ])
-        && isAdmin();
-      allow delete: if isVerifiedEmail() && isValidId(jobId) && isAdmin();
+          'additionalSections', 'sample', 'updatedAt'
+        ]);
+      allow delete: if isOwner() && isValidId(jobId);
+    }
+
+    // Admin-only job parser metadata (internalNotes, raw pasted text, parse warnings).
+    match /jobsPrivate/{jobId} {
+      allow get: if isAdmin() && isValidId(jobId);
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidId(jobId)
+        && isValidJobPrivate(incoming(), jobId)
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(jobId)
+        && isValidJobPrivate(incoming(), jobId)
+        && incoming().updatedAt == request.time;
+      allow delete: if isOwner() && isValidId(jobId);
     }
 
     // Recent placements shown in public activity ticker
     match /placements/{placementId} {
       allow get: if isValidId(placementId);
       allow list: if true;
-      allow create: if isVerifiedEmail()
+      allow create: if isAdmin()
         && isValidId(placementId)
         && isValidPlacement(incoming())
-        && incoming().createdAt == request.time
-        && isAdmin();
-      allow update: if isVerifiedEmail()
+        && incoming().createdAt == request.time;
+      allow update: if isAdmin()
         && isValidId(placementId)
         && isValidPlacement(incoming())
         && incoming().createdAt == existing().createdAt
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'role', 'company', 'location', 'placedDate', 'testimonial', 'jobId'
-        ])
-        && isAdmin();
-      allow delete: if isVerifiedEmail() && isValidId(placementId) && isAdmin();
+        ]);
+      allow delete: if isOwner() && isValidId(placementId);
     }
 
     // Editable public site content
     match /siteContent/{docId} {
       allow get: if isValidId(docId);
       allow list: if true;
-      allow create: if isVerifiedEmail()
+      allow create: if isAdmin()
         && isValidId(docId)
         && isValidSiteContent(incoming())
-        && incoming().updatedAt == request.time
-        && isAdmin();
-      allow update: if isVerifiedEmail()
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
         && isValidId(docId)
         && isValidSiteContent(incoming())
         && incoming().updatedAt == request.time
@@ -512,12 +608,11 @@ service cloud.firestore {
           'heroTagline', 'contactPhone', 'contactAddressLine1', 'contactAddressLine2',
           'internationalCountries', 'foundedYear', 'totalPlacementsCount', 'reviewsOpen',
           'stats', 'targetRoles', 'faqs', 'customReviews', 'removedReviewIds', 'updatedAt'
-        ])
-        && isAdmin();
-      allow delete: if isVerifiedEmail() && isValidId(docId) && isAdmin();
+        ]);
+      allow delete: if isOwner() && isValidId(docId);
     }
 
-    // Confidential candidate applications (PII isolated): public create-only, admin read/update/delete
+    // Confidential candidate applications (PII isolated): public create-only, admin read/update, owner-only delete
     match /applications/{applicationId} {
       allow create: if isValidId(applicationId)
         && isValidApplication(incoming())
@@ -526,21 +621,41 @@ service cloud.firestore {
         && !('adminNotes' in incoming())
         && !('updatedAt' in incoming())
         && incoming().createdAt == request.time;
-      allow get: if isVerifiedEmail() && isValidId(applicationId) && isAdmin();
-      allow list: if isVerifiedEmail() && isAdmin();
-      allow update: if isVerifiedEmail()
+      allow get: if isAdmin() && isValidId(applicationId);
+      allow list: if isAdmin();
+      allow update: if isAdmin()
         && isValidId(applicationId)
         && isValidApplication(incoming())
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'status', 'read', 'adminNotes', 'matchedJobId', 'matchedJobTitle', 'updatedAt'
-        ])
-        && isAdmin();
-      allow delete: if isVerifiedEmail() && isValidId(applicationId) && isAdmin();
+        ]);
+      allow delete: if isOwner() && isValidId(applicationId);
     }
 
-    // Contact messages & employer hiring briefs (PII isolated): public create-only, admin read/update/delete
+    // Standalone resume uploads submitted via /upload-resume using a reference number
+    match /resumeUploads/{uploadId} {
+      allow create: if isValidId(uploadId)
+        && isValidResumeUpload(incoming())
+        && incoming().read == false
+        && !('matchedApplicationId' in incoming())
+        && !('updatedAt' in incoming())
+        && incoming().createdAt == request.time;
+      allow get: if isAdmin() && isValidId(uploadId);
+      allow list: if isAdmin();
+      allow update: if isAdmin()
+        && isValidId(uploadId)
+        && isValidResumeUpload(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'matchedApplicationId', 'read', 'updatedAt'
+        ]);
+      allow delete: if isOwner() && isValidId(uploadId);
+    }
+
+    // Contact messages & employer hiring briefs (PII isolated): public create-only, admin read/update, owner-only delete
     match /messages/{messageId} {
       allow create: if isValidId(messageId)
         && isValidMessage(incoming())
@@ -548,66 +663,64 @@ service cloud.firestore {
         && !('adminNotes' in incoming())
         && !('updatedAt' in incoming())
         && incoming().createdAt == request.time;
-      allow get: if isVerifiedEmail() && isValidId(messageId) && isAdmin();
-      allow list: if isVerifiedEmail() && isAdmin();
-      allow update: if isVerifiedEmail()
+      allow get: if isAdmin() && isValidId(messageId);
+      allow list: if isAdmin();
+      allow update: if isAdmin()
         && isValidId(messageId)
         && isValidMessage(incoming())
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'read', 'adminNotes', 'updatedAt'
-        ])
-        && isAdmin();
-      allow delete: if isVerifiedEmail() && isValidId(messageId) && isAdmin();
+        ]);
+      allow delete: if isOwner() && isValidId(messageId);
     }
 
-    // Managed website imagery: public read, verified admin write/delete only
+    // Managed website imagery: public read, admin upload-only create, edit/replace, owner-only delete
     match /siteImages/{imageId} {
       allow get: if isValidId(imageId);
       allow list: if true;
-      allow create: if isVerifiedEmail()
+      allow create: if isAdmin()
         && isValidId(imageId)
         && isValidSiteImage(incoming())
-        && incoming().createdAt == request.time
-        && isAdmin();
-      allow update: if isVerifiedEmail()
+        && incoming().source == 'upload'
+        && incoming().createdAt == request.time;
+      allow update: if isAdmin()
         && isValidId(imageId)
         && isValidSiteImage(incoming())
+        && (incoming().source == 'upload' || incoming().source == existing().source)
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'url', 'source', 'category', 'altText', 'placement',
           'active', 'sortOrder', 'storagePath', 'updatedAt'
-        ])
-        && isAdmin();
-      allow delete: if isVerifiedEmail() && isValidId(imageId) && isAdmin();
+        ]);
+      allow delete: if isOwner() && isValidId(imageId);
     }
 
     // Immutable admin activity log: admin-only read & create, no updates or deletes
     match /auditLog/{logId} {
-      allow get: if isVerifiedEmail() && isValidId(logId) && isAdmin();
-      allow list: if isVerifiedEmail() && isAdmin();
-      allow create: if isVerifiedEmail()
+      allow get: if isAdmin() && isValidId(logId);
+      allow list: if isAdmin();
+      allow create: if isAdmin()
         && isValidId(logId)
         && isValidAuditLog(incoming())
         && incoming().actorUid == request.auth.uid
         && incoming().actorEmail == request.auth.token.email
-        && incoming().createdAt == request.time
-        && isAdmin();
+        && incoming().createdAt == request.time;
       allow update, delete: if false;
     }
 
     // Client & candidate reviews: public reads ONLY approved non-sample reviews;
-    // public may create pending website reviews without email; admin moderates all.
+    // public may create pending website reviews without email; admin moderates; owner deletes.
     match /reviews/{reviewId} {
       allow get: if isValidId(reviewId)
         && (
           (existing().status == 'approved' && existing().sample == false)
-          || (isVerifiedEmail() && isAdmin())
+          || isAdmin()
         );
       allow list: if (resource.data.status == 'approved' && resource.data.sample == false)
-        || (isVerifiedEmail() && isAdmin());
+        || isAdmin();
       allow create: if isValidId(reviewId)
         && (
           (
@@ -622,14 +735,13 @@ service cloud.firestore {
             && incoming().updatedAt == request.time
           )
           || (
-            isVerifiedEmail()
-            && isAdmin()
+            isAdmin()
             && isValidReview(incoming(), true)
             && incoming().createdAt == request.time
             && incoming().updatedAt == request.time
           )
         );
-      allow update: if isVerifiedEmail()
+      allow update: if isAdmin()
         && isValidId(reviewId)
         && isValidReview(incoming(), true)
         && incoming().createdAt == existing().createdAt
@@ -638,17 +750,18 @@ service cloud.firestore {
           'name', 'displayName', 'type', 'jobTitle', 'role', 'company',
           'location', 'rating', 'title', 'text', 'photoUrl', 'photoStoragePath',
           'status', 'verified', 'featured', 'edited', 'sample', 'date', 'updatedAt'
-        ])
-        && isAdmin();
-      allow delete: if isVerifiedEmail() && isValidId(reviewId) && isAdmin();
+        ]);
+      allow delete: if isOwner() && isValidId(reviewId);
     }
 
-    // Private reviewer email contacts (PII isolated): public create-only, admin-only read/delete.
+    // Private reviewer email contacts (PII isolated): public create-only, admin read, owner delete.
     match /reviewContacts/{reviewId} {
       allow create: if isValidId(reviewId)
         && isValidReviewContact(incoming(), reviewId)
         && incoming().createdAt == request.time;
-      allow get, list, delete: if isVerifiedEmail() && isValidId(reviewId) && isAdmin();
+      allow get: if isAdmin() && isValidId(reviewId);
+      allow list: if isAdmin();
+      allow delete: if isOwner() && isValidId(reviewId);
       allow update: if false;
     }
   }

@@ -1,12 +1,4 @@
-import {
-  CONTACT_EMAIL,
-  CONTACT_EMAIL_ARIA_LABEL,
-  CONTACT_MAILTO,
-  CONTACT_PHONE_ARIA_LABEL,
-  CONTACT_PHONE_DISPLAY,
-  CONTACT_PHONE_HREF,
-  formatPhoneTelHref,
-} from "../data/contact";
+import { CONTACT_CTA_LABEL, CONTACT_PAGE_PATH } from "../data/contact";
 import { subscribeSiteContent } from "../lib/firestore-service";
 import { qs } from "../utils/dom";
 import { bindFooterAdminTrigger } from "./admin-auth-modal";
@@ -35,8 +27,7 @@ export function mountFooter(): void {
             <p class="footer-address">
               <span data-footer-addr-1>450 Park Avenue, Suite 1800</span><br />
               <span data-footer-addr-2>New York, NY 10022</span><br />
-              <a href="${CONTACT_PHONE_HREF}" data-footer-phone aria-label="${CONTACT_PHONE_ARIA_LABEL}">${CONTACT_PHONE_DISPLAY}</a><br />
-              <a href="${CONTACT_MAILTO}" class="email-inline-link" aria-label="${CONTACT_EMAIL_ARIA_LABEL}">${CONTACT_EMAIL}</a>
+              <a href="${CONTACT_PAGE_PATH}" class="email-inline-link">${CONTACT_CTA_LABEL}</a>
             </p>
           </div>
 
@@ -48,7 +39,7 @@ export function mountFooter(): void {
               <li><a href="/gallery">Gallery</a></li>
               <li><a href="/reviews">Reviews</a></li>
               <li><a href="/blog">Insights</a></li>
-              <li><a href="/contact">Contact</a></li>
+              <li><a href="${CONTACT_PAGE_PATH}">Contact</a></li>
             </ul>
           </div>
 
@@ -84,9 +75,9 @@ export function mountFooter(): void {
           <div class="footer-legal">
             <a href="/privacy">Privacy Notice</a>
             <span aria-hidden="true">·</span>
-            <a href="/contact">Equal Opportunity Employer</a>
+            <a href="${CONTACT_PAGE_PATH}">Equal Opportunity Employer</a>
             <span aria-hidden="true">·</span>
-            <a href="/contact">Confidentiality Notice</a>
+            <a href="${CONTACT_PAGE_PATH}">Confidentiality Notice</a>
           </div>
         </div>
       </div>
@@ -98,16 +89,9 @@ export function mountFooter(): void {
   subscribeSiteContent((content) => {
     const addr1 = host.querySelector<HTMLElement>("[data-footer-addr-1]");
     const addr2 = host.querySelector<HTMLElement>("[data-footer-addr-2]");
-    const phone = host.querySelector<HTMLAnchorElement>("[data-footer-phone]");
     const intl = host.querySelector<HTMLElement>("[data-footer-intl-countries]");
     if (addr1) addr1.textContent = content.contactAddressLine1;
     if (addr2) addr2.textContent = content.contactAddressLine2;
-    if (phone) {
-      const display = content.contactPhone || CONTACT_PHONE_DISPLAY;
-      phone.textContent = display;
-      phone.href = formatPhoneTelHref(display);
-      phone.setAttribute("aria-label", CONTACT_PHONE_ARIA_LABEL);
-    }
     if (intl) intl.textContent = content.internationalCountries;
   });
 }
