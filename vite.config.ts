@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, URL } from "node:url";
 import { defineConfig, type Plugin } from "vite";
+import { extraJobs, getJobSlug, jobs } from "./src/data/jobs";
 
 const ROOT_DIR = fileURLToPath(new URL(".", import.meta.url));
 
@@ -13,6 +14,7 @@ const CLEAN_PAGES = [
   "about",
   "services",
   "jobs",
+  "job",
   "apply",
   "employers",
   "candidates",
@@ -116,6 +118,28 @@ function cleanUrlsPlugin(): Plugin {
     },
     configurePreviewServer(server) {
       server.middlewares.use(rewriteMiddleware(path.join(ROOT_DIR, "dist")));
+    },
+    closeBundle() {
+      const distDir = path.join(ROOT_DIR, "dist");
+      const jobTemplatePath = path.join(distDir, "job.html");
+      if (!fs.existsSync(jobTemplatePath)) {
+        return;
+      }
+      const templateHtml = fs.readFileSync(jobTemplatePath, "utf-8");
+      const allSlugs = new Set<string>();
+      for (const item of [...jobs, ...extraJobs]) {
+        const slug = getJobSlug(item);
+        if (slug && !slug.includes("/") && !slug.includes("..")) {
+          allSlugs.add(slug);
+        }
+      }
+      const jobsOutDir = path.join(distDir, "jobs");
+      for (const slug of allSlugs) {
+        const slugDir = path.join(jobsOutDir, slug);
+        fs.mkdirSync(slugDir, { recursive: true });
+        fs.writeFileSync(path.join(slugDir, "index.html"), templateHtml, "utf-8");
+        fs.writeFileSync(path.join(jobsOutDir, `${slug}.html`), templateHtml, "utf-8");
+      }
     },
   };
 }

@@ -596,7 +596,11 @@ export async function fetchPublicJobBySlugOrId(slugOrId: string): Promise<Job | 
       const job = normalizeJobDoc(d.id, d.data() as Partial<Job>);
       return job.archived ? null : job;
     }
+  } catch {
+    // Continue to direct ID and derived-slug fallback if composite index is unavailable
+  }
 
+  try {
     // Fallback: direct ID lookup for older links or pre-slug docs
     const idSnap = await getDoc(doc(db, JOBS_COL, target));
     if (idSnap.exists()) {
@@ -606,7 +610,11 @@ export async function fetchPublicJobBySlugOrId(slugOrId: string): Promise<Job | 
       }
       return null;
     }
+  } catch {
+    // Continue to derived-slug scan
+  }
 
+  try {
     // Fallback: scan public jobs for derived slug match (handles pre-backfill docs)
     const publicSnap = await getDocs(
       query(

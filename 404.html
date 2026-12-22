@@ -24,6 +24,13 @@
           document.documentElement.style.colorScheme = t;
           var m = document.querySelector('meta[name="theme-color"]');
           if (m) m.setAttribute("content", t === "dark" ? "#1C1814" : "#FAF7F0");
+          var p = window.location.pathname || "";
+          var jm = p.match(/^\/jobs\/([^/]+)\/?$/);
+          if (jm && jm[1] && jm[1].indexOf(".") === -1) {
+            var slug = jm[1];
+            try { slug = decodeURIComponent(slug); } catch (err) {}
+            window.location.replace("/job?slug=" + encodeURIComponent(slug));
+          }
         } catch (e) {}
       })();
     </script>
