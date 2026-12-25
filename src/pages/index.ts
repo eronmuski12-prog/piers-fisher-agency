@@ -6,10 +6,8 @@ import {
   initDynamicMedia,
   initKenBurnsHero,
   renderDraggableCarouselHtml,
-  renderLiveTickerHtml,
   renderMosaicWallHtml,
   renderPhotoMarqueeHtml,
-  updateLiveTickerItems,
 } from "../components/dynamic-media";
 import { mountFooter } from "../components/footer";
 import { mountHeader } from "../components/header";
@@ -24,11 +22,7 @@ import {
 } from "../data/images";
 import { usIndustries, usLocations } from "../data/jobs";
 import { clientLogos } from "../data/testimonials";
-import {
-  getMergedTickerItems,
-  subscribePlacements,
-  subscribeSiteContent,
-} from "../lib/firestore-service";
+import { subscribeSiteContent } from "../lib/firestore-service";
 import type { SiteContentDoc } from "../types";
 import { escapeHtml, onReady, qs, qsa } from "../utils/dom";
 
@@ -108,7 +102,6 @@ function renderHomePage(): void {
   const parallaxImg2 = picker.pick("skylines");
   const parallaxImg3 = picker.pick("cityScenes");
   const trustBandBg = picker.pick("boardrooms");
-  const tickerBg = picker.pick("coworkingSpaces");
   const ctaBg = picker.pick("conferences");
 
   const marqueeHtml = [...clientLogos, ...clientLogos]
@@ -180,10 +173,6 @@ function renderHomePage(): void {
         </div>
       </div>
     </section>
-
-    <div data-home-ticker-host>
-      ${renderLiveTickerHtml(getMergedTickerItems([]), tickerBg.id)}
-    </div>
 
     <section class="section">
       <div class="container">
@@ -438,22 +427,6 @@ function renderHomePage(): void {
   };
 
   subscribeSiteContent(applyLiveSiteContent);
-
-  const tickerHost = qs<HTMLElement>("[data-home-ticker-host]");
-  if (tickerHost) {
-    subscribePlacements((placements) => {
-      if (placements.length > 0) {
-        updateLiveTickerItems(
-          tickerHost,
-          placements.slice(0, 6).map((p) => ({
-            label: "New Placement",
-            detail: `${p.role} at ${p.company}${p.location ? ` · ${p.location}` : ""}`,
-            timeAgo: p.placedDate || "Recent",
-          })),
-        );
-      }
-    });
-  }
 }
 
 onReady(() => {

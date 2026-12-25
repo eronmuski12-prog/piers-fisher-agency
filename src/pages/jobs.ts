@@ -4,9 +4,7 @@ import { initCookieBanner } from "../components/cookie-banner";
 import {
   initBlurUpImages,
   initDynamicMedia,
-  renderLiveTickerHtml,
   renderPhotoMarqueeHtml,
-  updateLiveTickerItems,
 } from "../components/dynamic-media";
 import { mountFooter } from "../components/footer";
 import { mountHeader } from "../components/header";
@@ -15,12 +13,10 @@ import { initParallax, initReveal } from "../components/reveal";
 import { createImagePicker, getImage, images, renderImageHtml } from "../data/images";
 import { allJobIndustries, jobs as fallbackJobs, getJobSlug, jobTypes } from "../data/jobs";
 import {
-  getMergedTickerItems,
-  subscribePlacements,
   subscribePublicJobs,
   subscribeSiteImages,
 } from "../lib/firestore-service";
-import type { Job, JobFilterState, PlacementRecord, SiteImage } from "../types";
+import type { Job, JobFilterState, SiteImage } from "../types";
 import { escapeHtml, formatShortDate, onReady, qs } from "../utils/dom";
 import { initImageFallbacks } from "../utils/image-fallback";
 import {
@@ -189,7 +185,6 @@ function renderJobsPage(): void {
   }
 
   let liveJobs: Job[] = [];
-  let livePlacements: PlacementRecord[] = [];
   let jobSiteImages: SiteImage[] = [];
   let hasLoaded = false;
   let showFilled = false;
@@ -198,7 +193,6 @@ function renderJobsPage(): void {
 
   const picker = createImagePicker(fallbackJobs.map((j) => getImage(j.imageKey).baseUrl));
   const heroBg = picker.pick("offices");
-  const tickerBg = picker.pick("cityScenes");
   const sidebarPhoto1 = picker.pick("interviews");
   const sidebarPhoto2 = picker.pick("onboarding");
   const parallaxBg = picker.pick("skylines");
@@ -247,10 +241,6 @@ function renderJobsPage(): void {
         </p>
       </div>
     </section>
-
-    <div data-jobs-ticker-host>
-      ${renderLiveTickerHtml(getMergedTickerItems([]), tickerBg.id)}
-    </div>
 
     <section class="section">
       <div class="container">
@@ -374,7 +364,6 @@ function renderJobsPage(): void {
   const loadMoreWrap = qs<HTMLElement>("[data-load-more-wrap]");
   const resetBtn = qs<HTMLButtonElement>("[data-reset-filters]");
   const showFilledToggle = qs<HTMLInputElement>("#toggle-show-filled");
-  const tickerHost = qs<HTMLElement>("[data-jobs-ticker-host]");
 
   const populateLocations = (): void => {
     if (!locationSelect) return;
@@ -558,20 +547,6 @@ function renderJobsPage(): void {
     );
     if (hasLoaded) {
       renderList();
-    }
-  });
-
-  subscribePlacements((items) => {
-    livePlacements = items;
-    if (tickerHost) {
-      updateLiveTickerItems(
-        tickerHost,
-        livePlacements.slice(0, 6).map((p) => ({
-          label: "New Placement",
-          detail: `${p.role} at ${p.company}${p.location ? ` · ${p.location}` : ""}`,
-          timeAgo: p.placedDate || "Recent",
-        })),
-      );
     }
   });
 }
