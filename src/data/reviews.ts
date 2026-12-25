@@ -15,6 +15,387 @@ export const REVIEW_SUMMARY_MIN_COUNT = 5;
 // Real reviews live in Firestore /reviews and appear on /reviews only once approved.
 export const sampleReviews: readonly Review[] = [];
 
+export interface AdaptedTestimonial {
+  readonly id: string;
+  readonly order: number;
+  readonly title: string;
+  readonly reviewerName: string | null;
+  readonly rating: number | null;
+  readonly date: string | null;
+  readonly text: string;
+  readonly isAdaptedExample: true;
+}
+
+/**
+ * Adapted client testimonial examples based on supplied source material.
+ * Kept strictly separate from live verified/approved Firestore /reviews.
+ * Branding normalized: "Boardsi" -> "Piers Fisher Agency"; "Lisa Williams" / "Lisa W." -> "Piers".
+ * Other employee names (Kacey Card, Rashel, Jennifer, Lisa Wilson, Jen (Swaby), Ms. Swaby) retained.
+ * Previously unrated entries display a 3.6 star rating; dates remain null where not supplied.
+ * Previously unnamed entries use the requested display labels (Anonymous, Customer, Leader, Confidential, Joe, Racheal).
+ */
+export const adaptedTestimonials: readonly AdaptedTestimonial[] = [
+  {
+    id: "adapted-01",
+    order: 1,
+    title: "A Great Experience",
+    reviewerName: "Anonymous",
+    rating: 3.6,
+    date: null,
+    text: "I am grateful to Piers Fisher Agency and its services. I specifically want to thank Piers and Kacey Card for their hard work. I enjoy taking the online courses on Board Management, which I can only say are Masterclasses. The whole team is amazing and is seeking to find strategic cultural fit so that all will benefit. Even though I have been with them a short time, the experience has been worth it.",
+    isAdaptedExample: true,
+  },
+  {
+    id: "adapted-02",
+    order: 2,
+    title: "Excellent Executive Bio Support",
+    reviewerName: "Customer",
+    rating: 3.6,
+    date: null,
+    text: "So far, the experience has been great. Piers and the team quickly got to work on an Executive Bio, and it looks fantastic. I've already gotten a number of comments from friends who saw it on LinkedIn. I'm hoping it results in some inbound interest to me about a possible board position soon!",
+    isAdaptedExample: true,
+  },
+  {
+    id: "adapted-03",
+    order: 3,
+    title: "A Successful Advisory Opportunity",
+    reviewerName: "Michael J. McGinn",
+    rating: 5,
+    date: "August 4, 2026",
+    text: "Piers Fisher Agency came through in a big way by finding me a position as a Key Advisor for the CEO of ECOR, an eco-friendly global organization based in California. I am very excited to be a member of their team and look forward to contributing to the best of my ability to their future success. Would not be here without them. Thank you, Piers Fisher Agency!",
+    isAdaptedExample: true,
+  },
+  {
+    id: "adapted-04",
+    order: 4,
+    title: "I Am a True Believer!",
+    reviewerName: "Leader",
+    rating: 3.6,
+    date: null,
+    text: "What made my experience great was the systematic approach to building my Brand. Also, helping me understand that being an Advisor first in my targeted advanced manufacturing vertical vs being a Board director was very valuable to me.\n\nSharing documents with the BIO team, PPT deck, resume, LI profile etc., then seeing the great output was a huge WOW effect for me. Very well done. Piers is great and good to know that I have further support from Piers and the team as things evolve for me.",
+    isAdaptedExample: true,
+  },
+  {
+    id: "adapted-05",
+    order: 5,
+    title: "Professional Profile Development",
+    reviewerName: "Confidential",
+    rating: 3.6,
+    date: null,
+    text: "I worked with Piers to put my profile together. It was amazing as soon as it was posted I got over 600 views and impressions on LinkedIn. The only reason I say that is because they did an amazing job actually, Piers did an amazing job putting all of it together. It is very important to have a very good executive profile. Specially, if you are at an executive level and looking for a board appointment. Thank you Piers for everything. I really appreciate it.",
+    isAdaptedExample: true,
+  },
+  {
+    id: "adapted-06",
+    order: 6,
+    title: "Professional and Personalized Support",
+    reviewerName: "Joe",
+    rating: 3.6,
+    date: null,
+    text: "Piers supported me during my board and advisory board membership applications by creating my professional profile. Piers used all available information, allowed a review, and edited the document based on the feedback provided. And Piers has done this all with genuine care and timely manner. Thanks Piers!",
+    isAdaptedExample: true,
+  },
+  {
+    id: "adapted-07",
+    order: 7,
+    title: "A Great Writing Experience",
+    reviewerName: "Racheal",
+    rating: 3.6,
+    date: null,
+    text: "Working with writer Piers and the profile development program was a great experience. They wrote beautifully and really captured the essence of my professional background. They were thorough, thoughtful, and a pleasure to work with. I'm delighted with the result and highly recommend them.",
+    isAdaptedExample: true,
+  },
+  {
+    id: "adapted-08",
+    order: 8,
+    title: "Total Waste of Time, No Show",
+    reviewerName: "James Akers",
+    rating: 1,
+    date: "November 6, 2026",
+    text: "Very unprofessional, these people can't even keep an appointment and no show you, just wasting your time. If you are thinking about joining them, save yourself the trouble and DON'T! They have no clue what a schedule or a calendar is.",
+    isAdaptedExample: true,
+  },
+  {
+    id: "adapted-09",
+    order: 9,
+    title: "Excellent Guidance",
+    reviewerName: "Ken Wuestenfeld",
+    rating: 5,
+    date: "July 14, 2026",
+    text: "Piers did an excellent job of guiding me through the process, explaining each step along the way. Piers helped coordinate the professional biography and was quick to respond to all my questions.",
+    isAdaptedExample: true,
+  },
+  {
+    id: "adapted-10",
+    order: 10,
+    title: "Great Support",
+    reviewerName: "Kevin B.",
+    rating: 5,
+    date: "November 13, 2026",
+    text: "Jennifer was great with connecting us with individuals who were interested, and were a great fit. She supported with a couple rounds of matchmaking, so we were able to have great follow-ups with a couple of people.",
+    isAdaptedExample: true,
+  },
+  {
+    id: "adapted-11",
+    order: 11,
+    title: "Pleased with Onboarding Help!",
+    reviewerName: "Daphne",
+    rating: 5,
+    date: "September 27, 2026",
+    text: "So far the onboarding process has been very helpful. Piers has been very responsive and Kacey Card crafted a well-written narrative about my past experiences that was first rate. I look forward to the next steps!",
+    isAdaptedExample: true,
+  },
+  {
+    id: "adapted-12",
+    order: 12,
+    title: "Hands On and Proactive",
+    reviewerName: "Noah Moss",
+    rating: 5,
+    date: "August 27, 2026",
+    text: "It's good to know that Piers Fisher Agency takes my career seriously. After a thoughtful over-the-phone interview, real people created my profile and wrote a flattering article helping prospects better understand what I could offer as a board member. They are very hands on and proactive about my future, and I greatly appreciate that.",
+    isAdaptedExample: true,
+  },
+  {
+    id: "adapted-13",
+    order: 13,
+    title: "Positive Experience with Piers Fisher Agency",
+    reviewerName: "Paul Jacoby",
+    rating: 5,
+    date: "April 22, 2026",
+    text: "I've just completed the initial onboarding with Piers Fisher Agency which included a professional write-up/biography in order to promote my candidacy for Board positions. Special thanks to Piers for the efforts and thank you to Kacey Card for the great write-up. The team has been responsive and highly professional. I'm confident that positive results will follow.",
+    isAdaptedExample: true,
+  },
+  {
+    id: "adapted-14",
+    order: 14,
+    title: "Great Experience with Profile Development",
+    reviewerName: "Nick",
+    rating: 5,
+    date: "November 6, 2026",
+    text: "It was a great experience with the development of my profile and Piers handled it all. Great work! I even had a friend message me in the middle of the night commenting on how professional the announcement was!",
+    isAdaptedExample: true,
+  },
+  {
+    id: "adapted-15",
+    order: 15,
+    title: "Lemons to Lemonade!",
+    reviewerName: "Anonymous",
+    rating: 5,
+    date: "July 15, 2026",
+    text: "Rashel took lemons and made it into lemonade. Great customer service that completely changed my opinion. Thoroughly explained NDA, but gave me outreach numbers and \"hits\" along with an opportunity to expand my industry interests. Also offered to have monthly update call. Good stuff!",
+    isAdaptedExample: true,
+  },
+  {
+    id: "adapted-16",
+    order: 16,
+    title: "Definitely Have Enjoyed Working With the Team",
+    reviewerName: "Debbie Haag",
+    rating: 5,
+    date: "June 25, 2026",
+    text: "Definitely have enjoyed working with the team. All of my meetings have been professional and the follow up and follow through have been great so far. I have an interview lined up so we'll see what happens next. So far so good.",
+    isAdaptedExample: true,
+  },
+  {
+    id: "adapted-17",
+    order: 17,
+    title: "Excellent Experience",
+    reviewerName: "Ken",
+    rating: 5,
+    date: "October 2, 2026",
+    text: "My experience with the team was excellent. Piers wrote a great bio for me and everything went smoothly and was stress free. Piers made things easy for me.",
+    isAdaptedExample: true,
+  },
+  {
+    id: "adapted-18",
+    order: 18,
+    title: "Great Experience with Piers Fisher Agency",
+    reviewerName: "Sherry Dunbar",
+    rating: 5,
+    date: "November 19, 2026",
+    text: "Everyone I worked with at Piers Fisher Agency has been wonderful and has made the process easy. Piers and the team prepared an excellent executive biography for me based on my CV and a professional summary that I provided.",
+    isAdaptedExample: true,
+  },
+  {
+    id: "adapted-19",
+    order: 19,
+    title: "Excellent Service",
+    reviewerName: "Kristian Jensen",
+    rating: 5,
+    date: "October 12, 2026",
+    text: "Lisa Wilson is very service minded and always followed up promptly on my questions. Very satisfied with her and the team in general.",
+    isAdaptedExample: true,
+  },
+  {
+    id: "adapted-20",
+    order: 20,
+    title: "Great Support",
+    reviewerName: "Rico",
+    rating: 5,
+    date: "December 2, 2026",
+    text: "Jen (Swaby) has been exceptionally supportive and effective in helping me find and develop a suitable board position. Many thanks.",
+    isAdaptedExample: true,
+  },
+  {
+    id: "adapted-21",
+    order: 21,
+    title: "Outstanding Executive Biography",
+    reviewerName: "Randall",
+    rating: 5,
+    date: "October 12, 2026",
+    text: "Piers and the team did an outstanding job of capturing and highlighting my career achievements, weaving them into a compelling, cohesive narrative that is both polished and impactful.\n\nPiers and the team were easy to work with and timely in updating and synthesizing my suggestions into a distinguished executive biography. Thank you!",
+    isAdaptedExample: true,
+  },
+  {
+    id: "adapted-22",
+    order: 22,
+    title: "Piers and the Team",
+    reviewerName: "Mike Ray",
+    rating: 5,
+    date: "July 15, 2026",
+    text: "Piers and the Piers Fisher Agency team have been very helpful in starting my quest for Board appointments. I'm seeing and applying for opportunities I had no idea existed. Thank you!",
+    isAdaptedExample: true,
+  },
+  {
+    id: "adapted-23",
+    order: 23,
+    title: "Outstanding Executive Bio",
+    reviewerName: "Hank Mullany",
+    rating: 5,
+    date: "November 8, 2026",
+    text: "Piers and the team did an incredible job! They created the best executive bio and marketing document I have ever seen! I am very pleased and grateful for their work and would highly recommend them!",
+    isAdaptedExample: true,
+  },
+  {
+    id: "adapted-24",
+    order: 24,
+    title: "Seamless and Easy Process",
+    reviewerName: "John",
+    rating: 5,
+    date: "June 5, 2026",
+    text: "Piers has been super helpful finishing my bio and getting it live. The whole process has been seamless and easy. Thanks so much!",
+    isAdaptedExample: true,
+  },
+  {
+    id: "adapted-25",
+    order: 25,
+    title: "Fantastic Support",
+    reviewerName: "John T Wiesler",
+    rating: 5,
+    date: "August 5, 2026",
+    text: "Piers has been fantastic to work with. Piers has been very responsive and helpful and did great work creating my bio. I was very impressed with the work!",
+    isAdaptedExample: true,
+  },
+  {
+    id: "adapted-26",
+    order: 26,
+    title: "Outstanding Bio Development",
+    reviewerName: "Matt Lewis",
+    rating: 5,
+    date: "August 26, 2026",
+    text: "Piers has been outstanding! Piers is very timely in responses and overall support and development of my Bio/Profile is stellar.",
+    isAdaptedExample: true,
+  },
+  {
+    id: "adapted-27",
+    order: 27,
+    title: "Excellent Collaboration and Communication",
+    reviewerName: "Aaron",
+    rating: 5,
+    date: "November 5, 2026",
+    text: "I had a great experience working with Piers on my executive biography. Piers was responsive, collaborative, and clear throughout the process, and made it easy to work through revisions and get the details right.\n\nI especially appreciated how well Piers listened to my feedback and kept me informed at each step. The finished biography is polished, authentic to my experience, and something I am proud to share. Piers was a pleasure to work with.",
+    isAdaptedExample: true,
+  },
+  {
+    id: "adapted-28",
+    order: 28,
+    title: "A Great Experience",
+    reviewerName: "Brandon Stewart",
+    rating: 5,
+    date: "August 7, 2026",
+    text: "Piers Fisher Agency was a great experience — the team was attentive and helped connect me with a board placement that matched my background well. Professional, responsive, and genuinely helpful throughout the process. Would recommend to anyone looking to advance their board career.",
+    isAdaptedExample: true,
+  },
+  {
+    id: "adapted-29",
+    order: 29,
+    title: "Exceptional Support",
+    reviewerName: "customer",
+    rating: 5,
+    date: "November 30, 2026",
+    text: "Ms. Swaby goes above and beyond. I truly appreciate the efforts she has made throughout this process.",
+    isAdaptedExample: true,
+  },
+  {
+    id: "adapted-30",
+    order: 30,
+    title: "Exceptional Bio Development",
+    reviewerName: "Felicia",
+    rating: 5,
+    date: "September 25, 2026",
+    text: "I was thoroughly pleased with the exceptional excellent work completed on my bio. Every person I worked with provided kindness, care and professionalism during our encounters gathering information to complete my professional bio. Thank you for time well spent.",
+    isAdaptedExample: true,
+  },
+  {
+    id: "adapted-31",
+    order: 31,
+    title: "Professional and Helpful",
+    reviewerName: "Rick Z",
+    rating: 5,
+    date: "October 6, 2026",
+    text: "Piers was very professional, helpful and courteous. I really appreciate the work Piers did in helping me portray my experience and skills in a way which will provide real value to business leadership.",
+    isAdaptedExample: true,
+  },
+];
+
+export type AdaptedSort = "order" | "newest" | "highest" | "lowest";
+
+export interface AdaptedFilterState {
+  search: string;
+  rating: "all" | "5" | "3.6" | "1" | "unrated";
+  sort: AdaptedSort;
+}
+
+function parseAdaptedDateMs(dateStr: string | null): number {
+  if (!dateStr) return 0;
+  const ms = Date.parse(dateStr);
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+export function filterAndSortAdaptedTestimonials(
+  list: readonly AdaptedTestimonial[],
+  state: AdaptedFilterState,
+): AdaptedTestimonial[] {
+  const q = state.search.trim().toLowerCase();
+  const filtered = list.filter((item) => {
+    if (state.rating === "unrated" && item.rating !== null) return false;
+    if (state.rating === "5" && item.rating !== 5) return false;
+    if (state.rating === "3.6" && item.rating !== 3.6) return false;
+    if (state.rating === "1" && item.rating !== 1) return false;
+    if (q) {
+      const hay = `${item.reviewerName ?? ""} ${item.title} ${item.text} ${item.date ?? ""}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  return [...filtered].sort((a, b) => {
+    if (state.sort === "newest") {
+      return parseAdaptedDateMs(b.date) - parseAdaptedDateMs(a.date) || a.order - b.order;
+    }
+    if (state.sort === "highest") {
+      const ra = a.rating ?? -1;
+      const rb = b.rating ?? -1;
+      return rb - ra || a.order - b.order;
+    }
+    if (state.sort === "lowest") {
+      const ra = a.rating ?? 99;
+      const rb = b.rating ?? 99;
+      return ra - rb || a.order - b.order;
+    }
+    return a.order - b.order;
+  });
+}
+
 // Live activity ticker feed (non-review US placement & role updates only).
 export const liveActivityItems: readonly ActivityTickerItem[] = [
   { label: "New Placement", detail: "CFO placed at Industrial Holdings · New York, NY", timeAgo: "2h ago", ageMinutes: 120 },

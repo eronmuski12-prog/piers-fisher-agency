@@ -307,9 +307,7 @@ function renderJobsPage(): void {
               ${renderSkeletons(6)}
             </div>
 
-            <div class="jobs-load-more" data-load-more-wrap hidden>
-              <button type="button" class="btn btn-outline" data-load-more>Load more roles</button>
-            </div>
+            <div class="jobs-load-more" data-load-more-wrap hidden></div>
           </div>
 
           <aside class="jobs-sidebar" aria-label="Private registration and partner advisory">
@@ -374,7 +372,6 @@ function renderJobsPage(): void {
   const grid = qs<HTMLElement>("[data-jobs-grid]");
   const countEl = qs<HTMLElement>("[data-jobs-count]");
   const loadMoreWrap = qs<HTMLElement>("[data-load-more-wrap]");
-  const loadMoreBtn = qs<HTMLButtonElement>("[data-load-more]");
   const resetBtn = qs<HTMLButtonElement>("[data-reset-filters]");
   const showFilledToggle = qs<HTMLInputElement>("#toggle-show-filled");
   const tickerHost = qs<HTMLElement>("[data-jobs-ticker-host]");
@@ -451,11 +448,23 @@ function renderJobsPage(): void {
       `;
       grid.querySelector("[data-empty-reset]")?.addEventListener("click", resetFilters);
       loadMoreWrap.hidden = true;
+      loadMoreWrap.innerHTML = "";
       return;
     }
 
     grid.innerHTML = slice.map((job, idx) => renderJobCard(job, idx, jobSiteImages)).join("");
-    loadMoreWrap.hidden = visibleCount >= matches.length;
+    const remaining = matches.length - slice.length;
+    if (remaining > 0) {
+      loadMoreWrap.hidden = false;
+      loadMoreWrap.innerHTML = `<button type="button" class="btn btn-outline" data-load-more>Load more roles (${remaining} remaining)</button>`;
+      loadMoreWrap.querySelector<HTMLButtonElement>("[data-load-more]")?.addEventListener("click", () => {
+        visibleCount += PAGE_SIZE;
+        renderList();
+      });
+    } else {
+      loadMoreWrap.hidden = true;
+      loadMoreWrap.innerHTML = "";
+    }
     initImageFallbacks(grid);
     initBlurUpImages(grid);
 
@@ -514,10 +523,6 @@ function renderJobsPage(): void {
     const val = sortSelect.value;
     state.sort =
       val === "salary-high" || val === "salary-low" || val === "title" ? val : "newest";
-    renderList();
-  });
-  loadMoreBtn?.addEventListener("click", () => {
-    visibleCount += PAGE_SIZE;
     renderList();
   });
   showFilledToggle?.addEventListener("change", () => {

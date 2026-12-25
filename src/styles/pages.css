@@ -1146,6 +1146,10 @@
   justify-content: center;
 }
 
+.jobs-load-more[hidden] {
+  display: none;
+}
+
 .job-modal-hero {
   border-radius: var(--radius-sm);
   overflow: hidden;

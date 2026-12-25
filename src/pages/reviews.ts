@@ -8,19 +8,22 @@ import { mountHeader } from "../components/header";
 import { initPreloader } from "../components/preloader";
 import { initParallax, initReveal } from "../components/reveal";
 import {
+  renderAdaptedTestimonialCardHtml,
   renderReviewCardHtml,
   renderReviewSummaryHtml,
 } from "../components/reviews-ui";
 import { CONTACT_PAGE_PATH } from "../data/contact";
 import { createImagePicker, renderImageHtml } from "../data/images";
 import {
+  type AdaptedFilterState,
+  adaptedTestimonials,
+  filterAndSortAdaptedTestimonials,
   filterAndSortReviews,
   formatReviewerDisplayName,
   getReviewSummary,
   REVIEW_PHOTO_MAX_BYTES,
   REVIEW_TEXT_MAX,
   REVIEW_TEXT_MIN,
-  type ReviewFilterState,
   type ReviewSort,
   validateReviewSubmission,
 } from "../data/reviews";
@@ -45,15 +48,24 @@ const PAGE_SIZE = 12;
 const RATE_LIMIT_KEY = "pfa_review_last_submit";
 const RATE_LIMIT_MS = 60_000;
 
-function parseReviewFiltersFromUrl(): ReviewFilterState {
+type WallRatingFilter = "all" | "5" | "4" | "3.6" | "3" | "2" | "1";
+type WallSort = "order" | ReviewSort;
+
+function parseReviewFiltersFromUrl(): {
+  search: string;
+  type: "all" | ReviewType;
+  rating: WallRatingFilter;
+  sort: WallSort;
+} {
   const rawType = getQueryParam("type");
   const type: "all" | ReviewType =
     rawType === "employer" || rawType === "candidate" ? rawType : "all";
 
   const rawRating = getQueryParam("rating");
-  const rating: "all" | "5" | "4" | "3" | "2" | "1" =
+  const rating: WallRatingFilter =
     rawRating === "5" ||
     rawRating === "4" ||
+    rawRating === "3.6" ||
     rawRating === "3" ||
     rawRating === "2" ||
     rawRating === "1"
@@ -61,8 +73,8 @@ function parseReviewFiltersFromUrl(): ReviewFilterState {
       : "all";
 
   const rawSort = getQueryParam("sort");
-  const sort: ReviewSort =
-    rawSort === "highest" || rawSort === "lowest" ? rawSort : "newest";
+  const sort: WallSort =
+    rawSort === "newest" || rawSort === "highest" || rawSort === "lowest" ? rawSort : "order";
 
   return {
     search: getQueryParam("q"),
@@ -142,15 +154,14 @@ function renderReviewsPage(): void {
     .join("");
 
   let allReviews: Review[] = [];
-  let hasLoaded = false;
-  let reviewsOpen = true;
   const state = parseReviewFiltersFromUrl();
-  let visibleCount = PAGE_SIZE;
+  let visibleLiveCount = PAGE_SIZE;
 
   let selectedRating = 0;
   let selectedPhotoBlob: Blob | null = null;
   let selectedPhotoName = "";
   let selectedPhotoPreview = "";
+  let reviewsOpen = true;
 
   root.innerHTML = `
     <section class="page-hero reviews-hero">
@@ -163,12 +174,12 @@ function renderReviewsPage(): void {
       })}
       <div class="page-hero-scrim" aria-hidden="true"></div>
       <div class="container page-hero-content">
-        <p class="page-hero-kicker">Client &amp; Candidate Reviews</p>
-        <h1 class="page-hero-title">Welcome. See what it is like to work with us.</h1>
+        <p class="page-hero-kicker">Client Testimonials &amp; Reviews</p>
+        <h1 class="page-hero-title">What Our Clients Say</h1>
         <p class="page-hero-sub">
-          Candidates and employers who have worked with Piers Fisher Agency share, in their own words,
-          how we handled confidentiality, kept to the timelines we promised, and matched people with
-          roles and teams that fit.
+          Piers Fisher Agency partners with executives, founders, and hiring boards on executive
+          profile and biography development, board opportunities, and senior advisory placements.
+          Explore client perspectives below alongside our live feedback submission form.
         </p>
         <div class="hero-ctas" style="margin-top:1.35rem;">
           <a href="#reviews-wall-section" class="btn btn-gold" data-scroll-to="reviews-wall-section">Read reviews</a>
@@ -185,14 +196,22 @@ function renderReviewsPage(): void {
       </div>
     </section>
 
-    <section id="reviews-wall-section" class="section section-alt">
+    <section id="reviews-wall-section" class="section section-alt" aria-labelledby="reviews-wall-heading">
       <div class="container">
+        <div style="max-width:60ch;margin-bottom:1.35rem;">
+          <p class="section-kicker">Client &amp; Candidate Reviews</p>
+          <h2 id="reviews-wall-heading" class="section-title">Client &amp; candidate reviews</h2>
+          <p style="color:var(--text-muted);margin-top:0.35rem;">
+            Feedback from candidates, executives, and employers we have partnered with.
+          </p>
+        </div>
+
         <div data-reviews-summary-host></div>
 
         <div class="jobs-toolbar" style="grid-template-columns:repeat(auto-fit,minmax(175px,1fr));" role="group" aria-label="Filter and search reviews">
           <div class="form-field">
             <label class="form-label" for="rev-search">Search</label>
-            <input id="rev-search" class="form-input" type="search" placeholder="Name, company, keyword..." value="${escapeHtml(state.search)}" />
+            <input id="rev-search" class="form-input" type="search" placeholder="Name, headline, keyword..." value="${escapeHtml(state.search)}" />
           </div>
           <div class="form-field">
             <label class="form-label" for="rev-type">Reviewer type</label>
@@ -208,6 +227,7 @@ function renderReviewsPage(): void {
               <option value="all"${state.rating === "all" ? " selected" : ""}>All ratings</option>
               <option value="5"${state.rating === "5" ? " selected" : ""}>5 stars</option>
               <option value="4"${state.rating === "4" ? " selected" : ""}>4 stars</option>
+              <option value="3.6"${state.rating === "3.6" ? " selected" : ""}>3.6 stars</option>
               <option value="3"${state.rating === "3" ? " selected" : ""}>3 stars</option>
               <option value="2"${state.rating === "2" ? " selected" : ""}>2 stars</option>
               <option value="1"${state.rating === "1" ? " selected" : ""}>1 star</option>
@@ -216,6 +236,7 @@ function renderReviewsPage(): void {
           <div class="form-field">
             <label class="form-label" for="rev-sort">Sort by</label>
             <select id="rev-sort" class="form-select">
+              <option value="order"${state.sort === "order" ? " selected" : ""}>Featured order</option>
               <option value="newest"${state.sort === "newest" ? " selected" : ""}>Newest</option>
               <option value="highest"${state.sort === "highest" ? " selected" : ""}>Highest rated</option>
               <option value="lowest"${state.sort === "lowest" ? " selected" : ""}>Lowest rated</option>
@@ -224,15 +245,13 @@ function renderReviewsPage(): void {
         </div>
 
         <div class="jobs-meta-bar">
-          <p data-reviews-count aria-live="polite">Loading reviews...</p>
+          <p data-reviews-count aria-live="polite"></p>
           <button type="button" class="btn btn-outline btn-sm" data-reviews-reset>Reset filters</button>
         </div>
 
         <div data-reviews-wall-host></div>
 
-        <div class="reviews-load-more" data-reviews-load-wrap hidden>
-          <button type="button" class="btn btn-outline" data-reviews-load-more>Load more reviews</button>
-        </div>
+        <div class="reviews-load-more" data-reviews-load-wrap hidden></div>
       </div>
     </section>
 
@@ -302,7 +321,6 @@ function renderReviewsPage(): void {
   const wallHost = qs<HTMLElement>("[data-reviews-wall-host]");
   const countEl = qs<HTMLElement>("[data-reviews-count]");
   const loadWrap = qs<HTMLElement>("[data-reviews-load-wrap]");
-  const loadMoreBtn = qs<HTMLButtonElement>("[data-reviews-load-more]");
   const summaryHost = qs<HTMLElement>("[data-reviews-summary-host]");
   const searchEl = qs<HTMLInputElement>("#rev-search");
   const typeEl = qs<HTMLSelectElement>("#rev-type");
@@ -316,7 +334,7 @@ function renderReviewsPage(): void {
       q: state.search.trim(),
       type: state.type === "all" ? "" : state.type,
       rating: state.rating === "all" ? "" : state.rating,
-      sort: state.sort === "newest" ? "" : state.sort,
+      sort: state.sort === "order" ? "" : state.sort,
     });
   };
 
@@ -324,13 +342,13 @@ function renderReviewsPage(): void {
     state.search = "";
     state.type = "all";
     state.rating = "all";
-    state.sort = "newest";
-    visibleCount = PAGE_SIZE;
+    state.sort = "order";
+    visibleLiveCount = PAGE_SIZE;
 
     if (searchEl) searchEl.value = "";
     if (typeEl) typeEl.value = "all";
     if (ratingEl) ratingEl.value = "all";
-    if (sortEl) sortEl.value = "newest";
+    if (sortEl) sortEl.value = "order";
     renderWall();
   };
 
@@ -352,68 +370,83 @@ function renderReviewsPage(): void {
     if (summaryHost) {
       summaryHost.innerHTML = renderReviewSummaryHtml(getReviewSummary(allReviews));
     }
-
     syncUrl();
 
-    if (!hasLoaded) {
-      countEl.textContent = "Loading reviews...";
-      loadWrap.hidden = true;
-      return;
-    }
+    const liveSort: ReviewSort = state.sort === "order" ? "newest" : state.sort;
+    const liveMatches =
+      state.rating === "3.6"
+        ? []
+        : filterAndSortReviews(allReviews, {
+            search: state.search,
+            type: state.type,
+            rating: state.rating,
+            sort: liveSort,
+          });
+    const liveSlice = liveMatches.slice(0, visibleLiveCount);
 
-    if (allReviews.length === 0) {
-      countEl.textContent = "Showing 0 of 0 reviews";
+    const adaptedFilter: AdaptedFilterState = {
+      search: state.search,
+      rating:
+        state.rating === "5" || state.rating === "3.6" || state.rating === "1"
+          ? state.rating
+          : state.rating === "all"
+            ? "all"
+            : "unrated",
+      sort: state.sort,
+    };
+    const adaptedMatches =
+      state.type !== "all" || (state.rating !== "all" && state.rating !== "5" && state.rating !== "3.6" && state.rating !== "1")
+        ? []
+        : filterAndSortAdaptedTestimonials(adaptedTestimonials, adaptedFilter);
+
+    const totalMatches = liveMatches.length + adaptedMatches.length;
+    const shownCount = liveSlice.length + adaptedMatches.length;
+    countEl.textContent = `Showing ${shownCount} of ${totalMatches} ${totalMatches === 1 ? "review" : "reviews"}`;
+
+    if (totalMatches === 0) {
+      const grandTotal = allReviews.length + adaptedTestimonials.length;
       wallHost.innerHTML = `
         <div class="empty-state">
-          <h2 style="font-size:1.5rem;">Be the first to share your experience</h2>
-          <p style="color:var(--text-muted);max-width:48ch;">
-            We are inviting candidates and employers we have partnered with to share their thoughts here.
-            Every submission is reviewed by our team before publishing.
-          </p>
-          <a href="#write-review-section" class="btn btn-primary btn-sm" data-empty-write-btn>Write a review</a>
-        </div>`;
-      wallHost.querySelector<HTMLAnchorElement>("[data-empty-write-btn]")?.addEventListener("click", (e) => {
-        e.preventDefault();
-        document.getElementById("write-review-section")?.scrollIntoView({ behavior: "smooth", block: "start" });
-      });
-      loadWrap.hidden = true;
-      return;
-    }
-
-    const matches = filterAndSortReviews(allReviews, state);
-    const slice = matches.slice(0, visibleCount);
-    countEl.textContent = `Showing ${slice.length} of ${matches.length} ${matches.length === 1 ? "review" : "reviews"}`;
-
-    if (matches.length === 0) {
-      wallHost.innerHTML = `
-        <div class="empty-state">
-          <h2 style="font-size:1.45rem;">No reviews match those filters</h2>
+          <h3 style="font-size:1.45rem;">No reviews match those filters</h3>
           <p style="color:var(--text-muted);max-width:44ch;">
-            Try clearing your search term or resetting filters to view all ${allReviews.length} ${allReviews.length === 1 ? "review" : "reviews"}.
+            Try clearing your search term or resetting filters to view all ${grandTotal} ${grandTotal === 1 ? "review" : "reviews"}.
           </p>
           <button type="button" class="btn btn-primary btn-sm" data-empty-reset>Reset filters</button>
         </div>`;
       wallHost.querySelector("[data-empty-reset]")?.addEventListener("click", resetFilters);
       loadWrap.hidden = true;
+      loadWrap.innerHTML = "";
       return;
     }
 
-    // Group into batches of 12 with calm photo dividers between groups for long walls
     const chunks: string[] = [];
-    for (let i = 0; i < slice.length; i += PAGE_SIZE) {
-      const group = slice.slice(i, i + PAGE_SIZE);
+    for (let i = 0; i < liveSlice.length; i += PAGE_SIZE) {
+      const group = liveSlice.slice(i, i + PAGE_SIZE);
       chunks.push(`<div class="reviews-masonry">${group.map(renderReviewCardHtml).join("")}</div>`);
-      if (i + PAGE_SIZE < slice.length) {
+      if (i + PAGE_SIZE < liveSlice.length) {
         chunks.push(renderPhotoDividerHtml(Math.floor(i / PAGE_SIZE) + 1));
       }
     }
+    if (adaptedMatches.length > 0) {
+      chunks.push(
+        `<div class="adapted-testimonials-grid"${liveSlice.length > 0 ? ' style="margin-top:1.5rem;"' : ""}>${adaptedMatches.map(renderAdaptedTestimonialCardHtml).join("")}</div>`,
+      );
+    }
+
     wallHost.innerHTML = chunks.join("");
     initReveal(wallHost);
 
-    loadWrap.hidden = visibleCount >= matches.length;
-    if (!loadWrap.hidden && loadMoreBtn) {
-      const remaining = matches.length - slice.length;
-      loadMoreBtn.textContent = `Load more reviews (${remaining} remaining)`;
+    const remaining = liveMatches.length - liveSlice.length;
+    if (remaining > 0) {
+      loadWrap.hidden = false;
+      loadWrap.innerHTML = `<button type="button" class="btn btn-outline" data-reviews-load-more>Load more reviews (${remaining} remaining)</button>`;
+      loadWrap.querySelector<HTMLButtonElement>("[data-reviews-load-more]")?.addEventListener("click", () => {
+        visibleLiveCount += PAGE_SIZE;
+        renderWall();
+      });
+    } else {
+      loadWrap.hidden = true;
+      loadWrap.innerHTML = "";
     }
   };
 
@@ -875,27 +908,23 @@ function renderReviewsPage(): void {
 
   searchEl?.addEventListener("input", () => {
     state.search = searchEl.value;
-    visibleCount = PAGE_SIZE;
+    visibleLiveCount = PAGE_SIZE;
     renderWall();
   });
   typeEl?.addEventListener("change", () => {
     state.type = (typeEl.value as "all" | ReviewType) ?? "all";
-    visibleCount = PAGE_SIZE;
+    visibleLiveCount = PAGE_SIZE;
     renderWall();
   });
   ratingEl?.addEventListener("change", () => {
-    state.rating = (ratingEl.value as "all" | "5" | "4" | "3" | "2" | "1") ?? "all";
-    visibleCount = PAGE_SIZE;
+    state.rating = (ratingEl.value as WallRatingFilter) ?? "all";
+    visibleLiveCount = PAGE_SIZE;
     renderWall();
   });
   sortEl?.addEventListener("change", () => {
     const val = sortEl.value;
-    state.sort = val === "highest" || val === "lowest" ? val : "newest";
-    visibleCount = PAGE_SIZE;
-    renderWall();
-  });
-  loadMoreBtn?.addEventListener("click", () => {
-    visibleCount += PAGE_SIZE;
+    state.sort = val === "newest" || val === "highest" || val === "lowest" ? val : "order";
+    visibleLiveCount = PAGE_SIZE;
     renderWall();
   });
   resetBtn?.addEventListener("click", resetFilters);
@@ -903,13 +932,22 @@ function renderReviewsPage(): void {
   const applyHashTarget = (hashValue: string): void => {
     const id = hashValue.replace(/^#/, "");
     if (!id || id === "reviews-wall-section" || id === "write-review-section") return;
-    const matches = filterAndSortReviews(allReviews, state);
+    const liveSort: ReviewSort = state.sort === "order" ? "newest" : state.sort;
+    const matches =
+      state.rating === "3.6"
+        ? []
+        : filterAndSortReviews(allReviews, {
+            search: state.search,
+            type: state.type,
+            rating: state.rating,
+            sort: liveSort,
+          });
     const targetIdx = matches.findIndex((r) => r.id === id);
-    if (targetIdx >= visibleCount) {
-      visibleCount = Math.ceil((targetIdx + 1) / PAGE_SIZE) * PAGE_SIZE;
+    if (targetIdx >= visibleLiveCount) {
+      visibleLiveCount = Math.ceil((targetIdx + 1) / PAGE_SIZE) * PAGE_SIZE;
       renderWall();
     }
-    wallHost?.querySelectorAll(".review-card.is-targeted").forEach((el) => {
+    wallHost?.querySelectorAll(".review-card.is-targeted, .adapted-card.is-targeted").forEach((el) => {
       el.classList.remove("is-targeted");
     });
     const targetCard = document.getElementById(id);
@@ -921,6 +959,7 @@ function renderReviewsPage(): void {
     }
   };
 
+  renderWall();
   renderReviewForm();
   window.addEventListener("hashchange", () => {
     applyHashTarget(window.location.hash);
@@ -940,7 +979,6 @@ function renderReviewsPage(): void {
 
   subscribeApprovedReviews((items) => {
     allReviews = items;
-    hasLoaded = true;
     renderWall();
     applyHashTarget(window.location.hash);
   });

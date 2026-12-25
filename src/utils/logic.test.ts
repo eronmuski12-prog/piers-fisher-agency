@@ -11,7 +11,9 @@ import {
 import { extraJobs, jobs } from "../data/jobs";
 import { blogPosts } from "../data/posts";
 import {
+  adaptedTestimonials,
   createActivityGenerator,
+  filterAndSortAdaptedTestimonials,
   filterAndSortReviews,
   formatActivityTimeframe,
   formatReviewerDisplayName,
@@ -588,4 +590,70 @@ test("formatFileSize and contact subject options match requirements", () => {
     "Other",
   ]);
 });
+
+test("adaptedTestimonials preserves all 31 entries, branding rules, negative review, and missing metadata", () => {
+  assert.equal(adaptedTestimonials.length, 31);
+  assert.equal(sampleReviews.length, 0);
+
+  const blob = adaptedTestimonials
+    .map((t) => `${t.title}\n${t.text}\n${t.reviewerName ?? ""}`)
+    .join("\n");
+
+  // Required brand/name replacements
+  assert.doesNotMatch(blob, /\bBoardsi\b/i);
+  assert.doesNotMatch(blob, /\bLisa Williams\b/i);
+  assert.doesNotMatch(blob, /\bLisa W\./i);
+
+  // Retained employee names
+  assert.match(blob, /Kacey Card/);
+  assert.match(blob, /Rashel/);
+  assert.match(blob, /Jennifer/);
+  assert.match(blob, /Lisa Wilson/);
+  assert.match(blob, /Jen \(Swaby\)/);
+  assert.match(blob, /Ms\. Swaby/);
+
+  // Negative review #8 preserved intact
+  const neg = adaptedTestimonials.find((t) => t.order === 8);
+  assert.ok(neg);
+  assert.equal(neg.reviewerName, "James Akers");
+  assert.equal(neg.rating, 1);
+  assert.equal(neg.date, "November 6, 2026");
+  assert.equal(neg.title, "Total Waste of Time, No Show");
+
+  // Item #22 headline updated
+  const item22 = adaptedTestimonials.find((t) => t.order === 22);
+  assert.equal(item22?.title, "Piers and the Team");
+
+  // Rating breakdown: 24 five-star, 6 at 3.6 stars, 1 one-star, 0 unrated
+  assert.equal(adaptedTestimonials.filter((t) => t.rating === 5).length, 24);
+  assert.equal(adaptedTestimonials.filter((t) => t.rating === 3.6).length, 6);
+  assert.equal(adaptedTestimonials.filter((t) => t.rating === 1).length, 1);
+  assert.equal(adaptedTestimonials.filter((t) => t.rating === null).length, 0);
+  assert.equal(adaptedTestimonials.filter((t) => t.reviewerName === null).length, 0);
+  const replacedNames = [1, 2, 4, 5, 6, 7, 15].map(
+    (order) => adaptedTestimonials.find((t) => t.order === order)?.reviewerName,
+  );
+  assert.deepEqual(replacedNames, [
+    "Anonymous",
+    "Customer",
+    "Leader",
+    "Confidential",
+    "Joe",
+    "Racheal",
+    "Anonymous",
+  ]);
+  assert.equal(adaptedTestimonials.filter((t) => t.date === null).length, 6);
+  assert.ok(adaptedTestimonials.every((t) => t.isAdaptedExample === true));
+
+  // Filter & sort helpers
+  assert.equal(filterAndSortAdaptedTestimonials(adaptedTestimonials, { search: "", rating: "1", sort: "order" }).length, 1);
+  assert.equal(filterAndSortAdaptedTestimonials(adaptedTestimonials, { search: "", rating: "3.6", sort: "order" }).length, 6);
+  assert.equal(filterAndSortAdaptedTestimonials(adaptedTestimonials, { search: "", rating: "unrated", sort: "order" }).length, 0);
+  const lowestFirst = filterAndSortAdaptedTestimonials(adaptedTestimonials, { search: "", rating: "all", sort: "lowest" });
+  assert.equal(lowestFirst[0].order, 8);
+  assert.equal(lowestFirst[1].rating, 3.6);
+  const newestFirst = filterAndSortAdaptedTestimonials(adaptedTestimonials, { search: "", rating: "all", sort: "newest" });
+  assert.equal(newestFirst[0].order, 20); // December 2, 2026
+});
+
 
