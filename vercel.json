@@ -15,9 +15,13 @@
     { "source": "/blog-post.html", "destination": "/blog-post", "permanent": true },
     { "source": "/contact.html", "destination": "/contact", "permanent": true },
     { "source": "/privacy.html", "destination": "/privacy", "permanent": true },
-    { "source": "/admin.html", "destination": "/admin", "permanent": true }
+    { "source": "/admin.html", "destination": "/admin", "permanent": true },
+    { "source": "/affiliates.html", "destination": "/affiliates", "permanent": true }
   ],
   "rewrites": [
-    { "source": "/jobs/:slug", "destination": "/job.html" }
+    { "source": "/jobs/:slug", "destination": "/job.html" },
+    { "source": "/blog/:slug", "destination": "/blog-post.html" },
+    { "source": "/affiliates/login", "destination": "/affiliates-login.html" },
+    { "source": "/affiliates/dashboard", "destination": "/affiliates-dashboard.html" }
   ]
 }

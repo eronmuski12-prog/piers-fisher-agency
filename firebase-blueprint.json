@@ -93,6 +93,9 @@
         "competenciesExpected": { "type": "array", "description": "Up to 60 competency bullet strings." },
         "additionalSections": { "type": "array", "description": "Up to 20 extra custom section maps with heading and content." },
         "sample": { "type": "boolean" },
+        "affiliateEligible": { "type": "boolean" },
+        "affiliateCommissionRate": { "type": "number" },
+        "affiliateCommissionNote": { "type": "string", "maxLength": 300 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -294,7 +297,13 @@
         "action": { "type": "string", "minLength": 1, "maxLength": 120 },
         "entityType": {
           "type": "string",
-          "enum": ["job", "placement", "siteImage", "application", "message", "siteContent", "review", "team"]
+          "enum": [
+            "job", "placement", "siteImage", "application", "message",
+            "siteContent", "review", "team",
+            "affiliateApplication", "affiliate", "affiliateReferral",
+            "affiliateCommission", "affiliateDeal", "affiliateResource",
+            "affiliateAnnouncement", "affiliateMessage"
+          ]
         },
         "entityId": { "type": "string", "maxLength": 128 },
         "entityLabel": { "type": "string", "maxLength": 240 },
@@ -415,6 +424,196 @@
         "faqs",
         "updatedAt"
       ]
+    },
+    "AffiliateApplication": {
+      "title": "AffiliateApplication",
+      "description": "Public affiliate partner application containing applicant contact details, recruiting background, optional CV/profile document, and consent signature.",
+      "type": "object",
+      "properties": {
+        "referenceNumber": { "type": "string", "minLength": 4, "maxLength": 40, "pattern": "^[A-Z0-9\\-]+$" },
+        "status": { "type": "string", "enum": ["new", "reviewing", "approved", "declined"] },
+        "read": { "type": "boolean" },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "company": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "country": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "region": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "yearsRecruiting": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "industries": { "type": "array" },
+        "industryOther": { "type": "string", "maxLength": 160 },
+        "recruitingRegions": { "type": "array" },
+        "typicalRoles": { "type": "string", "minLength": 2, "maxLength": 600 },
+        "candidateNetworkSize": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "clientRelationshipsSize": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "websiteUrl": { "type": "string", "maxLength": 400 },
+        "profileDocUrl": { "type": "string", "maxLength": 1200 },
+        "profileDocFileName": { "type": "string", "maxLength": 260 },
+        "profileDocContentType": { "type": "string", "maxLength": 160 },
+        "profileDocSizeBytes": { "type": "number" },
+        "profileDocStoragePath": { "type": "string", "maxLength": 400 },
+        "hearAboutUs": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "message": { "type": "string", "minLength": 5, "maxLength": 3000 },
+        "contactEmail": { "type": "string", "format": "email", "minLength": 5, "maxLength": 200 },
+        "contactPhone": { "type": "string", "maxLength": 40 },
+        "consentConfirmed": { "type": "boolean" },
+        "signature": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "adminNotes": { "type": "string", "maxLength": 4000 },
+        "reminderSent": { "type": "boolean" },
+        "createdAffiliateUid": { "type": "string", "maxLength": 128 },
+        "website": { "type": "string", "maxLength": 0 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "referenceNumber", "status", "read", "fullName", "company", "country",
+        "region", "yearsRecruiting", "industries", "recruitingRegions",
+        "typicalRoles", "candidateNetworkSize", "clientRelationshipsSize",
+        "hearAboutUs", "message", "contactEmail", "consentConfirmed",
+        "signature", "createdAt"
+      ]
+    },
+    "AffiliateAccount": {
+      "title": "AffiliateAccount",
+      "description": "Approved affiliate recruiter account isolated from /admins.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "company": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "country": { "type": "string", "maxLength": 120 },
+        "region": { "type": "string", "maxLength": 160 },
+        "regions": { "type": "array" },
+        "specialties": { "type": "array" },
+        "tier": { "type": "string", "enum": ["Partner", "Senior Partner", "Preferred"] },
+        "status": { "type": "string", "enum": ["active", "suspended", "removed"] },
+        "mustChangePassword": { "type": "boolean" },
+        "commissionRates": { "type": "object" },
+        "notificationPrefs": { "type": "object" },
+        "applicationId": { "type": "string", "maxLength": 128 },
+        "adminNotes": { "type": "string", "maxLength": 4000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "lastLoginAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid", "name", "email", "company", "regions", "specialties",
+        "tier", "status", "mustChangePassword", "notificationPrefs",
+        "createdAt", "createdBy"
+      ]
+    },
+    "AffiliateReferral": {
+      "title": "AffiliateReferral",
+      "description": "Consented candidate referral or client lead submitted by an active affiliate recruiter.",
+      "type": "object",
+      "properties": {
+        "referenceNumber": { "type": "string", "minLength": 4, "maxLength": 40, "pattern": "^[A-Z0-9\\-]+$" },
+        "affiliateUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "affiliateName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "type": { "type": "string", "enum": ["candidate", "client"] },
+        "status": { "type": "string", "enum": ["Submitted", "Under review", "Accepted", "Interviewing", "Offer", "Placed", "Not progressed"] },
+        "summary": { "type": "string", "minLength": 3, "maxLength": 4000 },
+        "consentConfirmed": { "type": "boolean" },
+        "claimedAt": { "type": "string", "format": "date-time" },
+        "affiliateNotes": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "referenceNumber", "affiliateUid", "affiliateName", "type",
+        "status", "summary", "consentConfirmed", "claimedAt",
+        "affiliateNotes", "createdAt"
+      ]
+    },
+    "AffiliateCommission": {
+      "title": "AffiliateCommission",
+      "description": "Commission ledger entry generated by admin (no bank or card numbers stored).",
+      "type": "object",
+      "properties": {
+        "affiliateUid": { "type": "string", "maxLength": 128 },
+        "affiliateName": { "type": "string", "maxLength": 160 },
+        "referralId": { "type": "string", "maxLength": 128 },
+        "referralRef": { "type": "string", "maxLength": 40 },
+        "roleOrClient": { "type": "string", "maxLength": 240 },
+        "dealType": { "type": "string", "enum": ["candidate", "client", "co_recruiting", "bonus"] },
+        "feeBasisUsd": { "type": "number" },
+        "commissionPct": { "type": "number" },
+        "commissionAmountUsd": { "type": "number" },
+        "status": { "type": "string", "enum": ["Pending", "Approved", "Paid", "Rejected"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "affiliateUid", "affiliateName", "referralId", "referralRef",
+        "roleOrClient", "dealType", "feeBasisUsd", "commissionPct",
+        "commissionAmountUsd", "status", "createdAt"
+      ]
+    },
+    "AffiliateDeals": {
+      "title": "AffiliateDeals",
+      "description": "Shared affiliate commission deals and terms config (hidden publicly when showPublicly is false).",
+      "type": "object",
+      "properties": {
+        "showPublicly": { "type": "boolean" },
+        "isExampleSeed": { "type": "boolean" },
+        "candidateReferralPct": { "type": "number" },
+        "clientReferralPct": { "type": "number" },
+        "coRecruitingByTier": { "type": "object" },
+        "tierBonuses": { "type": "array" },
+        "deals": { "type": "array" },
+        "paymentConditions": { "type": "string", "maxLength": 4000 },
+        "disclaimer": { "type": "string", "maxLength": 2000 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "showPublicly", "isExampleSeed", "candidateReferralPct", "clientReferralPct",
+        "coRecruitingByTier", "tierBonuses", "deals", "paymentConditions",
+        "disclaimer", "updatedAt"
+      ]
+    },
+    "AffiliateResource": {
+      "title": "AffiliateResource",
+      "description": "Admin device-uploaded documents, agreements, and decks for active affiliates.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 200 },
+        "category": { "type": "string", "enum": ["Agreement", "Brand & Deck", "Playbook", "Role Brief", "Other"] },
+        "fileUrl": { "type": "string", "maxLength": 1200 },
+        "fileName": { "type": "string", "maxLength": 260 },
+        "contentType": { "type": "string", "maxLength": 160 },
+        "sizeBytes": { "type": "number" },
+        "storagePath": { "type": "string", "maxLength": 400 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "description", "category", "fileUrl", "fileName", "contentType", "sizeBytes", "storagePath", "active", "createdAt"]
+    },
+    "AffiliateAnnouncement": {
+      "title": "AffiliateAnnouncement",
+      "description": "Announcements published by agency admins for active affiliates.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 200 },
+        "body": { "type": "string", "maxLength": 3000 },
+        "priority": { "type": "string", "enum": ["info", "important", "urgent"] },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "body", "priority", "active", "createdAt"]
+    },
+    "AffiliateMessage": {
+      "title": "AffiliateMessage",
+      "description": "Support thread messages exchanged between an affiliate and agency admins.",
+      "type": "object",
+      "properties": {
+        "affiliateUid": { "type": "string", "maxLength": 128 },
+        "affiliateName": { "type": "string", "maxLength": 160 },
+        "senderRole": { "type": "string", "enum": ["affiliate", "admin"] },
+        "senderName": { "type": "string", "maxLength": 160 },
+        "body": { "type": "string", "maxLength": 4000 },
+        "readByAffiliate": { "type": "boolean" },
+        "readByAdmin": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["affiliateUid", "affiliateName", "senderRole", "senderName", "body", "readByAffiliate", "readByAdmin", "createdAt"]
     }
   },
   "firestore": {
@@ -465,6 +664,38 @@
     "/reviewContacts/{reviewId}": {
       "schema": { "$ref": "#/entities/ReviewContact" },
       "description": "Admin-only private email contacts linked to reviews (PII isolation); public create-only."
+    },
+    "/affiliateApplications/{applicationId}": {
+      "schema": { "$ref": "#/entities/AffiliateApplication" },
+      "description": "Public create-only affiliate partner applications with strict validation and PII isolation; admin read/update; owner delete."
+    },
+    "/affiliates/{affiliateUid}": {
+      "schema": { "$ref": "#/entities/AffiliateAccount" },
+      "description": "Affiliate accounts isolated from /admins; affiliate reads own doc and edits safe profile fields only."
+    },
+    "/affiliateReferrals/{referralId}": {
+      "schema": { "$ref": "#/entities/AffiliateReferral" },
+      "description": "Affiliate referrals scoped to owning affiliateUid; admin manages status and commission linkage."
+    },
+    "/affiliateCommissions/{commissionId}": {
+      "schema": { "$ref": "#/entities/AffiliateCommission" },
+      "description": "Affiliate commission ledger (read-own for affiliates, admin-managed, no bank/card numbers)."
+    },
+    "/affiliateDeals/{docId}": {
+      "schema": { "$ref": "#/entities/AffiliateDeals" },
+      "description": "Affiliate deals & terms config; publicly readable only when showPublicly is true."
+    },
+    "/affiliateResources/{resourceId}": {
+      "schema": { "$ref": "#/entities/AffiliateResource" },
+      "description": "Device-uploaded resources readable by active affiliates and admins."
+    },
+    "/affiliateAnnouncements/{announcementId}": {
+      "schema": { "$ref": "#/entities/AffiliateAnnouncement" },
+      "description": "Admin-managed announcements readable by active affiliates and admins."
+    },
+    "/affiliateMessages/{messageId}": {
+      "schema": { "$ref": "#/entities/AffiliateMessage" },
+      "description": "Direct messaging threads scoped per affiliateUid."
     }
   }
 }

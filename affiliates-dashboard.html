@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Affiliate Dashboard | Piers Fisher Agency</title>
+    <meta name="description" content="Private affiliate recruiter dashboard for Piers Fisher Agency." />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="theme-color" content="#FAF7F0" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <script>
+      (function () {
+        try {
+          var s = localStorage.getItem("pf-theme-mode");
+          var t =
+            s === "dark" || s === "light"
+              ? s
+              : window.matchMedia("(prefers-color-scheme: dark)").matches
+                ? "dark"
+                : "light";
+          document.documentElement.setAttribute("data-theme", t);
+          document.documentElement.style.colorScheme = t;
+          var m = document.querySelector('meta[name="theme-color"]');
+          if (m) m.setAttribute("content", t === "dark" ? "#1C1814" : "#FAF7F0");
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body>
+    <main id="aff-dashboard-root" tabindex="-1"></main>
+    <script type="module" src="/src/pages/affiliates-dashboard.ts"></script>
+  </body>
+</html>

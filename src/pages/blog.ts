@@ -15,6 +15,7 @@ import { createImagePicker, getImage, renderImageHtml } from "../data/images";
 import { blogCategories, blogPosts } from "../data/posts";
 import { subscribeSiteImages } from "../lib/firestore-service";
 import type { SiteImage } from "../types";
+import { getBlogPostPath, getBlogSlotPlacement } from "../utils/blog-format";
 import { escapeHtml, onReady, qs, qsa } from "../utils/dom";
 import { initImageFallbacks } from "../utils/image-fallback";
 import { sanitizeExternalUrl } from "../utils/security";
@@ -121,17 +122,23 @@ function renderBlogPage(): void {
     if (!grid || !countEl) {
       return;
     }
+    const visiblePosts = blogPosts.filter((post) => post.status !== "draft");
     const filtered =
       activeCategory === "All"
-        ? blogPosts
-        : blogPosts.filter((post) => post.category === activeCategory);
+        ? visiblePosts
+        : visiblePosts.filter((post) => post.category === activeCategory);
 
     countEl.textContent = `${filtered.length} ${filtered.length === 1 ? "article" : "articles"}`;
 
     grid.innerHTML = filtered
       .map(
         (post, idx) => {
-          const override = liveBlogImages.length > 0 ? liveBlogImages[idx % liveBlogImages.length] : null;
+          const slotPlacement = getBlogSlotPlacement(post.slug, post.heroImageSlot ?? 1);
+          const exactOverride = liveBlogImages.find((img) => img.placement === slotPlacement) ?? null;
+          const genericBlogImages = liveBlogImages.filter((img) => !img.placement?.includes(":slot-"));
+          const override =
+            exactOverride ??
+            (genericBlogImages.length > 0 ? genericBlogImages[idx % genericBlogImages.length] : null);
           const safeOverride = override ? sanitizeExternalUrl(override.url) : "";
           const mediaHtml = safeOverride
             ? `<img src="${escapeHtml(safeOverride)}" alt="${escapeHtml(override?.altText || post.title)}" loading="lazy" decoding="async" data-fallback-key="${escapeHtml(post.imageKey)}" />`
@@ -140,7 +147,7 @@ function renderBlogPage(): void {
                 widths: [480, 800, 1024],
               });
           return `
-          <a href="/blog-post?slug=${encodeURIComponent(post.slug)}" class="editorial-card">
+          <a href="${escapeHtml(getBlogPostPath(post.slug))}" class="editorial-card">
             <div class="editorial-card-media">
               ${mediaHtml}
             </div>

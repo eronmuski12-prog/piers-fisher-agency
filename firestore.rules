@@ -51,6 +51,24 @@ service cloud.firestore {
       return isAdmin() && adminDoc().role == 'owner';
     }
 
+    // Separate affiliate role backed by /affiliates/{uid} documents.
+    // Affiliates can never access admin-only collections or internal console data.
+    function affiliatePath(uid) {
+      return /databases/$(database)/documents/affiliates/$(uid);
+    }
+
+    function hasAffiliateDoc() {
+      return isSignedIn() && exists(affiliatePath(request.auth.uid));
+    }
+
+    function affiliateDoc() {
+      return get(affiliatePath(request.auth.uid)).data;
+    }
+
+    function isActiveAffiliate() {
+      return hasAffiliateDoc() && affiliateDoc().status == 'active';
+    }
+
     function isStr(val, minLen, maxLen) {
       return val is string && val.size() >= minLen && val.size() <= maxLen;
     }
@@ -102,7 +120,9 @@ service cloud.firestore {
           'featured', 'imageKey', 'jobImageUrl', 'jobImageStoragePath', 'summary', 'roleOverview',
           'responsibilities', 'requirements', 'requiredQualifications',
           'requiredExperience', 'preferredQualifications', 'competenciesExpected',
-          'additionalSections', 'sample', 'createdAt', 'updatedAt'
+          'additionalSections', 'sample',
+          'affiliateEligible', 'affiliateCommissionRate', 'affiliateCommissionNote',
+          'createdAt', 'updatedAt'
         ])
         && isOptStr(data, 'slug', 200)
         && isStr(data.title, 1, 200)
@@ -159,6 +179,9 @@ service cloud.firestore {
         && isOptStringList(data, 'competenciesExpected', 60)
         && isOptMapList(data, 'additionalSections', 20)
         && (!('sample' in data) || data.sample is bool)
+        && (!('affiliateEligible' in data) || data.affiliateEligible is bool)
+        && (!('affiliateCommissionRate' in data) || (data.affiliateCommissionRate is number && data.affiliateCommissionRate >= 0 && data.affiliateCommissionRate <= 100))
+        && isOptStr(data, 'affiliateCommissionNote', 300)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -368,7 +391,13 @@ service cloud.firestore {
         && isOptStr(data, 'actorName', 160)
         && isValidEmail(data.actorEmail)
         && isStr(data.action, 1, 120)
-        && data.entityType in ['job', 'placement', 'siteImage', 'application', 'message', 'siteContent', 'review', 'team']
+        && data.entityType in [
+          'job', 'placement', 'siteImage', 'application', 'message',
+          'siteContent', 'review', 'team',
+          'affiliateApplication', 'affiliate', 'affiliateReferral',
+          'affiliateCommission', 'affiliateDeal', 'affiliateResource',
+          'affiliateAnnouncement', 'affiliateMessage'
+        ]
         && isStr(data.entityId, 0, 128)
         && isStr(data.entityLabel, 0, 240)
         && isOptStr(data, 'details', 600)
@@ -497,6 +526,262 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidAffiliateApplication(data) {
+      return data.keys().hasAll([
+          'referenceNumber', 'status', 'read', 'fullName', 'company',
+          'country', 'region', 'yearsRecruiting', 'industries',
+          'recruitingRegions', 'typicalRoles', 'candidateNetworkSize',
+          'clientRelationshipsSize', 'hearAboutUs', 'message',
+          'contactEmail', 'consentConfirmed', 'signature', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'referenceNumber', 'status', 'read', 'fullName', 'company',
+          'country', 'region', 'yearsRecruiting', 'industries', 'industryOther',
+          'recruitingRegions', 'typicalRoles', 'candidateNetworkSize',
+          'clientRelationshipsSize', 'websiteUrl', 'profileDocUrl',
+          'profileDocFileName', 'profileDocContentType', 'profileDocSizeBytes',
+          'profileDocStoragePath', 'hearAboutUs', 'message', 'contactEmail',
+          'contactPhone', 'consentConfirmed', 'signature', 'adminNotes',
+          'reminderSent', 'createdAffiliateUid', 'website', 'createdAt', 'updatedAt'
+        ])
+        && isHoneypotEmpty(data)
+        && isStr(data.referenceNumber, 4, 40)
+        && data.referenceNumber.matches('^[A-Z0-9\\-]+$')
+        && data.status in ['new', 'reviewing', 'approved', 'declined']
+        && data.read is bool
+        && isStr(data.fullName, 2, 160)
+        && isStr(data.company, 1, 200)
+        && isStr(data.country, 2, 120)
+        && isStr(data.region, 1, 160)
+        && isStr(data.yearsRecruiting, 1, 80)
+        && isOptStringList(data, 'industries', 20)
+        && isOptStr(data, 'industryOther', 160)
+        && isOptStringList(data, 'recruitingRegions', 20)
+        && isStr(data.typicalRoles, 2, 600)
+        && isStr(data.candidateNetworkSize, 1, 80)
+        && isStr(data.clientRelationshipsSize, 1, 80)
+        && isOptStr(data, 'websiteUrl', 400)
+        && (!('websiteUrl' in data) || data.websiteUrl == '' || data.websiteUrl.matches('^https?://.+'))
+        && isOptStr(data, 'profileDocUrl', 1200)
+        && (!('profileDocUrl' in data) || data.profileDocUrl == '' || data.profileDocUrl.matches('^https?://.+'))
+        && isOptStr(data, 'profileDocFileName', 260)
+        && isOptStr(data, 'profileDocContentType', 160)
+        && (!('profileDocSizeBytes' in data) || (data.profileDocSizeBytes is number && data.profileDocSizeBytes >= 0 && data.profileDocSizeBytes <= 5242880))
+        && isOptStr(data, 'profileDocStoragePath', 400)
+        && isStr(data.hearAboutUs, 1, 160)
+        && isStr(data.message, 5, 3000)
+        && isValidEmail(data.contactEmail)
+        && isOptStr(data, 'contactPhone', 40)
+        && data.consentConfirmed == true
+        && isStr(data.signature, 2, 160)
+        && isOptStr(data, 'adminNotes', 4000)
+        && (!('reminderSent' in data) || data.reminderSent is bool)
+        && isOptStr(data, 'createdAffiliateUid', 128)
+        && data.createdAt is timestamp
+        && (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidAffiliateAccount(data, uid) {
+      return data.keys().hasAll([
+          'uid', 'name', 'email', 'company', 'regions', 'specialties',
+          'tier', 'status', 'mustChangePassword', 'notificationPrefs',
+          'createdAt', 'createdBy'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'name', 'email', 'company', 'country', 'region',
+          'regions', 'specialties', 'tier', 'status', 'mustChangePassword',
+          'commissionRates', 'notificationPrefs', 'applicationId',
+          'adminNotes', 'createdAt', 'createdBy', 'lastLoginAt', 'updatedAt'
+        ])
+        && data.uid == uid
+        && isStr(data.name, 2, 160)
+        && isValidEmail(data.email)
+        && isStr(data.company, 1, 200)
+        && isOptStr(data, 'country', 120)
+        && isOptStr(data, 'region', 160)
+        && isOptStringList(data, 'regions', 25)
+        && isOptStringList(data, 'specialties', 25)
+        && data.tier in ['Partner', 'Senior Partner', 'Preferred']
+        && data.status in ['active', 'suspended', 'removed']
+        && data.mustChangePassword is bool
+        && (!('commissionRates' in data) || data.commissionRates is map)
+        && data.notificationPrefs is map
+        && isOptStr(data, 'applicationId', 128)
+        && isOptStr(data, 'adminNotes', 4000)
+        && data.createdAt is timestamp
+        && isStr(data.createdBy, 1, 128)
+        && (!('lastLoginAt' in data) || data.lastLoginAt == null || data.lastLoginAt is timestamp)
+        && (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidAffiliateReferral(data) {
+      return data.keys().hasAll([
+          'referenceNumber', 'affiliateUid', 'affiliateName', 'type',
+          'status', 'summary', 'consentConfirmed', 'claimedAt',
+          'affiliateNotes', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'referenceNumber', 'affiliateUid', 'affiliateName', 'affiliateCompany',
+          'type', 'status',
+          'candidateName', 'candidateEmail', 'candidatePhone', 'candidateLocation',
+          'candidateLinkedIn', 'jobId', 'jobTitle',
+          'resumeUrl', 'resumeFileName', 'resumeContentType', 'resumeSizeBytes', 'resumeStoragePath',
+          'clientCompany', 'clientContactName', 'clientContactEmail', 'clientContactPhone',
+          'clientRoleBrief', 'clientEstimatedFeeUsd',
+          'summary', 'consentConfirmed', 'duplicateFlag', 'duplicateWarning',
+          'claimedAt', 'reviewStartedAt', 'affiliateNotes', 'adminPrivateNotes',
+          'linkedApplicationId', 'linkedPlacementId', 'placementFeeUsd',
+          'placementStartDate', 'commissionId', 'createdAt', 'updatedAt'
+        ])
+        && isStr(data.referenceNumber, 4, 40)
+        && data.referenceNumber.matches('^[A-Z0-9\\-]+$')
+        && isStr(data.affiliateUid, 1, 128)
+        && isStr(data.affiliateName, 1, 160)
+        && isOptStr(data, 'affiliateCompany', 200)
+        && data.type in ['candidate', 'client']
+        && data.status in ['Submitted', 'Under review', 'Accepted', 'Interviewing', 'Offer', 'Placed', 'Not progressed']
+        && isOptStr(data, 'candidateName', 160)
+        && isOptStr(data, 'candidateEmail', 200)
+        && isOptStr(data, 'candidatePhone', 40)
+        && isOptStr(data, 'candidateLocation', 160)
+        && isOptStr(data, 'candidateLinkedIn', 400)
+        && isOptStr(data, 'jobId', 128)
+        && isOptStr(data, 'jobTitle', 200)
+        && isOptStr(data, 'resumeUrl', 1200)
+        && (!('resumeUrl' in data) || data.resumeUrl == '' || data.resumeUrl.matches('^https?://.+'))
+        && isOptStr(data, 'resumeFileName', 260)
+        && isOptStr(data, 'resumeContentType', 160)
+        && (!('resumeSizeBytes' in data) || (data.resumeSizeBytes is number && data.resumeSizeBytes >= 0 && data.resumeSizeBytes <= 5242880))
+        && isOptStr(data, 'resumeStoragePath', 400)
+        && isOptStr(data, 'clientCompany', 200)
+        && isOptStr(data, 'clientContactName', 160)
+        && isOptStr(data, 'clientContactEmail', 200)
+        && isOptStr(data, 'clientContactPhone', 40)
+        && isOptStr(data, 'clientRoleBrief', 3000)
+        && (!('clientEstimatedFeeUsd' in data) || (data.clientEstimatedFeeUsd is number && data.clientEstimatedFeeUsd >= 0 && data.clientEstimatedFeeUsd <= 5000000))
+        && isStr(data.summary, 3, 4000)
+        && data.consentConfirmed == true
+        && (!('duplicateFlag' in data) || data.duplicateFlag is bool)
+        && isOptStr(data, 'duplicateWarning', 600)
+        && data.claimedAt is timestamp
+        && (!('reviewStartedAt' in data) || data.reviewStartedAt == null || data.reviewStartedAt is timestamp)
+        && isOptMapList(data, 'affiliateNotes', 100)
+        && isOptStr(data, 'adminPrivateNotes', 4000)
+        && isOptStr(data, 'linkedApplicationId', 128)
+        && isOptStr(data, 'linkedPlacementId', 128)
+        && (!('placementFeeUsd' in data) || (data.placementFeeUsd is number && data.placementFeeUsd >= 0 && data.placementFeeUsd <= 5000000))
+        && isOptStr(data, 'placementStartDate', 40)
+        && isOptStr(data, 'commissionId', 128)
+        && data.createdAt is timestamp
+        && (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidAffiliateCommission(data) {
+      return data.keys().hasAll([
+          'affiliateUid', 'affiliateName', 'referralId', 'referralRef',
+          'roleOrClient', 'dealType', 'feeBasisUsd', 'commissionPct',
+          'commissionAmountUsd', 'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'affiliateUid', 'affiliateName', 'referralId', 'referralRef',
+          'roleOrClient', 'dealType', 'feeBasisUsd', 'commissionPct',
+          'commissionAmountUsd', 'status', 'placementStartDate', 'payoutDate',
+          'payoutReference', 'notes', 'editHistory', 'createdAt', 'updatedAt'
+        ])
+        && isStr(data.affiliateUid, 1, 128)
+        && isStr(data.affiliateName, 1, 160)
+        && isStr(data.referralId, 1, 128)
+        && isStr(data.referralRef, 1, 40)
+        && isStr(data.roleOrClient, 1, 240)
+        && data.dealType in ['candidate', 'client', 'co_recruiting', 'bonus']
+        && data.feeBasisUsd is number && data.feeBasisUsd >= 0 && data.feeBasisUsd <= 5000000
+        && data.commissionPct is number && data.commissionPct >= 0 && data.commissionPct <= 100
+        && data.commissionAmountUsd is number && data.commissionAmountUsd >= 0 && data.commissionAmountUsd <= 5000000
+        && data.status in ['Pending', 'Approved', 'Paid', 'Rejected']
+        && isOptStr(data, 'placementStartDate', 40)
+        && isOptStr(data, 'payoutDate', 40)
+        && isOptStr(data, 'payoutReference', 200)
+        && isOptStr(data, 'notes', 2000)
+        && isOptMapList(data, 'editHistory', 50)
+        && data.createdAt is timestamp
+        && (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidAffiliateDeals(data) {
+      return data.keys().hasAll([
+          'showPublicly', 'isExampleSeed', 'candidateReferralPct', 'clientReferralPct',
+          'coRecruitingByTier', 'tierBonuses', 'deals', 'paymentConditions', 'disclaimer', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'showPublicly', 'isExampleSeed', 'candidateReferralPct', 'clientReferralPct',
+          'coRecruitingByTier', 'tierBonuses', 'deals', 'paymentConditions', 'disclaimer', 'updatedAt'
+        ])
+        && data.showPublicly is bool
+        && data.isExampleSeed is bool
+        && data.candidateReferralPct is number && data.candidateReferralPct >= 0 && data.candidateReferralPct <= 100
+        && data.clientReferralPct is number && data.clientReferralPct >= 0 && data.clientReferralPct <= 100
+        && data.coRecruitingByTier is map
+        && isOptMapList(data, 'tierBonuses', 10)
+        && isOptMapList(data, 'deals', 15)
+        && isStr(data.paymentConditions, 0, 4000)
+        && isStr(data.disclaimer, 0, 2000)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAffiliateResource(data) {
+      return data.keys().hasAll([
+          'title', 'description', 'category', 'fileUrl', 'fileName',
+          'contentType', 'sizeBytes', 'storagePath', 'active', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'description', 'category', 'fileUrl', 'fileName',
+          'contentType', 'sizeBytes', 'storagePath', 'active', 'createdAt', 'updatedAt'
+        ])
+        && isStr(data.title, 1, 200)
+        && isStr(data.description, 0, 1000)
+        && data.category in ['Agreement', 'Brand & Deck', 'Playbook', 'Role Brief', 'Other']
+        && isStr(data.fileUrl, 1, 1200)
+        && data.fileUrl.matches('^https?://.+')
+        && isStr(data.fileName, 1, 260)
+        && isStr(data.contentType, 1, 160)
+        && data.sizeBytes is number && data.sizeBytes > 0 && data.sizeBytes <= 10485760
+        && isStr(data.storagePath, 4, 400)
+        && data.active is bool
+        && data.createdAt is timestamp
+        && (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidAffiliateAnnouncement(data) {
+      return data.keys().hasAll(['title', 'body', 'priority', 'active', 'createdAt'])
+        && data.keys().hasOnly(['title', 'body', 'priority', 'active', 'createdAt', 'updatedAt'])
+        && isStr(data.title, 1, 200)
+        && isStr(data.body, 1, 3000)
+        && data.priority in ['info', 'important', 'urgent']
+        && data.active is bool
+        && data.createdAt is timestamp
+        && (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidAffiliateMessage(data) {
+      return data.keys().hasAll([
+          'affiliateUid', 'affiliateName', 'senderRole', 'senderName',
+          'body', 'readByAffiliate', 'readByAdmin', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'affiliateUid', 'affiliateName', 'senderRole', 'senderName',
+          'subject', 'body', 'readByAffiliate', 'readByAdmin', 'createdAt'
+        ])
+        && isStr(data.affiliateUid, 1, 128)
+        && isStr(data.affiliateName, 1, 160)
+        && data.senderRole in ['affiliate', 'admin']
+        && isStr(data.senderName, 1, 160)
+        && isOptStr(data, 'subject', 200)
+        && isStr(data.body, 1, 4000)
+        && data.readByAffiliate is bool
+        && data.readByAdmin is bool
+        && data.createdAt is timestamp;
+    }
+
     // -------------------------------------------------------------------------
     // Collection Match Blocks (Evaluation order: Auth -> Static -> Relational)
     // -------------------------------------------------------------------------
@@ -553,7 +838,9 @@ service cloud.firestore {
           'featured', 'imageKey', 'jobImageUrl', 'jobImageStoragePath', 'summary', 'roleOverview',
           'responsibilities', 'requirements', 'requiredQualifications',
           'requiredExperience', 'preferredQualifications', 'competenciesExpected',
-          'additionalSections', 'sample', 'updatedAt'
+          'additionalSections', 'sample',
+          'affiliateEligible', 'affiliateCommissionRate', 'affiliateCommissionNote',
+          'updatedAt'
         ]);
       allow delete: if isOwner() && isValidId(jobId);
     }
@@ -763,6 +1050,245 @@ service cloud.firestore {
       allow list: if isAdmin();
       allow delete: if isOwner() && isValidId(reviewId);
       allow update: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Affiliate Recruiter Portal Collections (Strictly isolated from /admins)
+    // -------------------------------------------------------------------------
+
+    // Public affiliate partner applications: create-only, admin read/update, owner delete.
+    match /affiliateApplications/{applicationId} {
+      allow create: if isValidId(applicationId)
+        && isValidAffiliateApplication(incoming())
+        && incoming().status == 'new'
+        && incoming().read == false
+        && !('adminNotes' in incoming())
+        && !('createdAffiliateUid' in incoming())
+        && !('updatedAt' in incoming())
+        && incoming().createdAt == request.time;
+      allow get: if isAdmin() && isValidId(applicationId);
+      allow list: if isAdmin();
+      allow update: if isAdmin()
+        && isValidId(applicationId)
+        && isValidAffiliateApplication(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'read', 'adminNotes', 'reminderSent', 'createdAffiliateUid', 'updatedAt'
+        ]);
+      allow delete: if isOwner() && isValidId(applicationId);
+    }
+
+    // Affiliate accounts: owner creates/deletes (via Cloud Functions); admin reads/updates status/tier;
+    // affiliate reads own doc and updates ONLY safe profile fields (never tier, status, email, rates).
+    match /affiliates/{affiliateUid} {
+      allow get: if isValidId(affiliateUid) && (
+        (isSignedIn() && request.auth.uid == affiliateUid)
+        || isAdmin()
+      );
+      allow list: if isAdmin();
+      allow create: if isOwner()
+        && isValidId(affiliateUid)
+        && isValidAffiliateAccount(incoming(), affiliateUid)
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(affiliateUid) && (
+        (
+          isAdmin()
+          && isValidAffiliateAccount(incoming(), affiliateUid)
+          && incoming().createdAt == existing().createdAt
+          && incoming().uid == existing().uid
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'tier', 'commissionRates', 'adminNotes', 'regions', 'specialties', 'updatedAt'
+          ])
+        )
+        || (
+          isSignedIn()
+          && request.auth.uid == affiliateUid
+          && existing().status == 'active'
+          && isValidAffiliateAccount(incoming(), affiliateUid)
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'company', 'regions', 'specialties', 'notificationPrefs',
+            'lastLoginAt', 'mustChangePassword', 'updatedAt'
+          ])
+        )
+      );
+      allow delete: if isOwner() && isValidId(affiliateUid);
+    }
+
+    // Affiliate referrals: affiliates read/create ONLY their own and add notes; admin full manage; owner delete.
+    match /affiliateReferrals/{referralId} {
+      allow get: if isValidId(referralId) && (
+        isAdmin()
+        || (isActiveAffiliate() && existing().affiliateUid == request.auth.uid)
+      );
+      allow list: if isAdmin()
+        || (isActiveAffiliate() && resource.data.affiliateUid == request.auth.uid);
+      allow create: if isActiveAffiliate()
+        && isValidId(referralId)
+        && isValidAffiliateReferral(incoming())
+        && incoming().affiliateUid == request.auth.uid
+        && incoming().status == 'Submitted'
+        && !('adminPrivateNotes' in incoming())
+        && !('linkedApplicationId' in incoming())
+        && !('linkedPlacementId' in incoming())
+        && !('commissionId' in incoming())
+        && incoming().createdAt == request.time
+        && incoming().claimedAt == request.time;
+      allow update: if isValidId(referralId) && (
+        (
+          isAdmin()
+          && isValidAffiliateReferral(incoming())
+          && incoming().createdAt == existing().createdAt
+          && incoming().affiliateUid == existing().affiliateUid
+          && incoming().claimedAt == existing().claimedAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'reviewStartedAt', 'affiliateNotes', 'adminPrivateNotes',
+            'linkedApplicationId', 'linkedPlacementId', 'placementFeeUsd',
+            'placementStartDate', 'commissionId', 'duplicateFlag', 'duplicateWarning', 'updatedAt'
+          ])
+        )
+        || (
+          isActiveAffiliate()
+          && existing().affiliateUid == request.auth.uid
+          && incoming().affiliateUid == existing().affiliateUid
+          && isValidAffiliateReferral(incoming())
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'affiliateNotes', 'updatedAt'
+          ])
+        )
+      );
+      allow delete: if isOwner() && isValidId(referralId);
+    }
+
+    // Commission ledger: affiliate reads own entries only; NO affiliate write; admin creates/updates; owner deletes.
+    match /affiliateCommissions/{commissionId} {
+      allow get: if isValidId(commissionId) && (
+        isAdmin()
+        || (isActiveAffiliate() && existing().affiliateUid == request.auth.uid)
+      );
+      allow list: if isAdmin()
+        || (isActiveAffiliate() && resource.data.affiliateUid == request.auth.uid);
+      allow create: if isAdmin()
+        && isValidId(commissionId)
+        && isValidAffiliateCommission(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(commissionId)
+        && isValidAffiliateCommission(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'feeBasisUsd', 'commissionPct', 'commissionAmountUsd',
+          'placementStartDate', 'payoutDate', 'payoutReference', 'notes',
+          'editHistory', 'updatedAt'
+        ]);
+      allow delete: if isOwner() && isValidId(commissionId);
+    }
+
+    // Deals & terms configuration: public read ONLY when showPublicly == true; always readable by affiliates & admins.
+    match /affiliateDeals/{docId} {
+      allow get: if isValidId(docId) && (
+        isAdmin()
+        || isActiveAffiliate()
+        || existing().showPublicly == true
+      );
+      allow list: if isAdmin()
+        || isActiveAffiliate()
+        || resource.data.showPublicly == true;
+      allow create: if isAdmin()
+        && isValidId(docId)
+        && isValidAffiliateDeals(incoming())
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(docId)
+        && isValidAffiliateDeals(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if isOwner() && isValidId(docId);
+    }
+
+    // Affiliate resources (agreements, decks, playbooks): readable by active affiliates & admins.
+    match /affiliateResources/{resourceId} {
+      allow get: if isValidId(resourceId) && (isAdmin() || isActiveAffiliate());
+      allow list: if isAdmin() || isActiveAffiliate();
+      allow create: if isAdmin()
+        && isValidId(resourceId)
+        && isValidAffiliateResource(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(resourceId)
+        && isValidAffiliateResource(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'description', 'category', 'fileUrl', 'fileName',
+          'contentType', 'sizeBytes', 'storagePath', 'active', 'updatedAt'
+        ]);
+      allow delete: if isOwner() && isValidId(resourceId);
+    }
+
+    // Affiliate announcements: readable by active affiliates & admins.
+    match /affiliateAnnouncements/{announcementId} {
+      allow get: if isValidId(announcementId) && (isAdmin() || isActiveAffiliate());
+      allow list: if isAdmin() || isActiveAffiliate();
+      allow create: if isAdmin()
+        && isValidId(announcementId)
+        && isValidAffiliateAnnouncement(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(announcementId)
+        && isValidAffiliateAnnouncement(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'body', 'priority', 'active', 'updatedAt'
+        ]);
+      allow delete: if isOwner() && isValidId(announcementId);
+    }
+
+    // Direct messages between an affiliate and the agency desk.
+    match /affiliateMessages/{messageId} {
+      allow get: if isValidId(messageId) && (
+        isAdmin()
+        || (isActiveAffiliate() && existing().affiliateUid == request.auth.uid)
+      );
+      allow list: if isAdmin()
+        || (isActiveAffiliate() && resource.data.affiliateUid == request.auth.uid);
+      allow create: if isValidId(messageId) && isValidAffiliateMessage(incoming()) && (
+        (
+          isActiveAffiliate()
+          && incoming().affiliateUid == request.auth.uid
+          && incoming().senderRole == 'affiliate'
+          && incoming().readByAffiliate == true
+          && incoming().readByAdmin == false
+          && incoming().createdAt == request.time
+        )
+        || (
+          isAdmin()
+          && incoming().senderRole == 'admin'
+          && incoming().readByAdmin == true
+          && incoming().createdAt == request.time
+        )
+      );
+      allow update: if isValidId(messageId) && (
+        (
+          isAdmin()
+          && isValidAffiliateMessage(incoming())
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['readByAdmin'])
+        )
+        || (
+          isActiveAffiliate()
+          && existing().affiliateUid == request.auth.uid
+          && isValidAffiliateMessage(incoming())
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['readByAffiliate'])
+        )
+      );
+      allow delete: if isOwner() && isValidId(messageId);
     }
   }
 }

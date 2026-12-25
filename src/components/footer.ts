@@ -49,6 +49,7 @@ export function mountFooter(): void {
               <li><a href="/jobs">US Open Roles</a></li>
               <li><a href="/employers">Hire With Us</a></li>
               <li><a href="/candidates">Candidate Advisory</a></li>
+              <li><a href="/affiliates">Affiliates</a></li>
               <li><a href="/services#process">Our Process</a></li>
             </ul>
           </div>
@@ -74,6 +75,8 @@ export function mountFooter(): void {
           <p class="footer-copy"><span class="footer-copyright-symbol" data-admin-trigger>&copy;</span> ${year} Piers Fisher Agency LLC. All rights reserved.</p>
           <div class="footer-legal">
             <a href="/privacy">Privacy Notice</a>
+            <span aria-hidden="true">·</span>
+            <a href="/affiliates/login">Affiliate login</a>
             <span aria-hidden="true">·</span>
             <a href="${CONTACT_PAGE_PATH}">Equal Opportunity Employer</a>
             <span aria-hidden="true">·</span>

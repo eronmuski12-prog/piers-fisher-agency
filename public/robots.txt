@@ -1,5 +1,7 @@
 User-agent: *
 Allow: /
 Disallow: /admin
+Disallow: /affiliates/login
+Disallow: /affiliates/dashboard
 
 Sitemap: https://piersfisheragency.com/sitemap.xml

@@ -96,7 +96,23 @@ function renderPrivacyPage(): void {
             confirm once completed.
           </p>
 
-          <h2>6. Contact us</h2>
+          <h2>6. Affiliate recruiter applications &amp; referral portal</h2>
+          <p>
+            Independent recruiters and boutique search partners who apply through <code>/affiliates</code>
+            submit contact details, recruiting focus, network ranges, an optional website/profile link,
+            optional device-uploaded profile documentation (PDF, DOC, or DOCX up to 5 MB), and a typed
+            signature. Affiliate portal accounts are created strictly by invitation after approval;
+            there is no public self sign-up.
+          </p>
+          <p>
+            Active affiliate partners may submit candidate referrals and client leads only after
+            confirming explicit consent. Uploaded referral resumes are stored in access-controlled
+            storage scoped to the submitting partner and authorized administrators. Each affiliate
+            can access only their own referrals, commission records, messages, and assigned resources.
+            We never collect or store bank account numbers or payment card details inside the portal.
+          </p>
+
+          <h2>7. Contact us</h2>
           <p>
             Piers Fisher Agency LLC &middot; 450 Park Avenue, Suite 1800, New York, NY 10022<br />
             Inquiries: <a href="${CONTACT_PAGE_PATH}" class="email-inline-link">Send us a message</a>

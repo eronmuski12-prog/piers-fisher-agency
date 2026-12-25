@@ -100,6 +100,58 @@ service firebase.storage {
       allow update: if false;
     }
 
+    function isActiveAffiliate() {
+      return request.auth != null
+        && request.auth.token.affiliate == true
+        && request.auth.token.affiliateActive == true;
+    }
+
+    function isValidResourceType() {
+      return isValidResumeType()
+        || isValidImageType()
+        || request.resource.contentType == 'application/vnd.ms-powerpoint'
+        || request.resource.contentType == 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+    }
+
+    // Affiliate application CV/company profile docs: public create PDF/DOC/DOCX <= 5 MB, admin read, owner delete.
+    match /affiliateApplicationDocs/{uploadId}/{fileName} {
+      allow create: if request.resource != null
+        && request.resource.size > 0
+        && request.resource.size <= 5 * 1024 * 1024
+        && isValidResumeType()
+        && isValidPathSegment(uploadId, fileName);
+      allow read: if isAdmin();
+      allow delete: if isOwner();
+      allow update: if false;
+    }
+
+    // Affiliate referral resumes strictly scoped to /affiliateReferrals/{affiliateUid}/{uploadId}/{fileName}.
+    match /affiliateReferrals/{affiliateUid}/{uploadId}/{fileName} {
+      allow create: if isActiveAffiliate()
+        && request.auth.uid == affiliateUid
+        && request.resource != null
+        && request.resource.size > 0
+        && request.resource.size <= 5 * 1024 * 1024
+        && isValidResumeType()
+        && isValidPathSegment(uploadId, fileName);
+      allow read: if isAdmin() || (isActiveAffiliate() && request.auth.uid == affiliateUid);
+      allow delete: if isOwner();
+      allow update: if false;
+    }
+
+    // Admin-uploaded affiliate resources (agreements, brand decks, playbooks).
+    match /affiliateResources/{uploadId}/{fileName} {
+      allow read: if isAdmin() || isActiveAffiliate();
+      allow create: if isAdmin()
+        && request.resource != null
+        && request.resource.size > 0
+        && request.resource.size <= 10 * 1024 * 1024
+        && isValidResourceType()
+        && isValidPathSegment(uploadId, fileName);
+      allow delete: if isOwner();
+      allow update: if false;
+    }
+
     // Default deny all other paths
     match /{allPaths=**} {
       allow read, write: if false;

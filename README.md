@@ -117,3 +117,44 @@ Default stock fallback imagery lives in `src/data/images.ts` so the site renders
 - No public "Admin" link appears anywhere on the site, `admin.html` carries `<meta name="robots" content="noindex, nofollow">`, non-admin or deactivated users are signed out and shown their email and UID with a **Copy** button, and sessions auto-sign out after 30 minutes of inactivity.
 - `admin.html` is excluded from `public/sitemap.xml`.
 - Public pages intentionally contain no email addresses or phone numbers; all inquiries flow through `/contact`, and applications (with optional resume attachment) flow through `/jobs` and `/candidates`.
+
+### 9. Affiliate Recruiter Portal (`/affiliates`, `/affiliates/login`, `/affiliates/dashboard`)
+- **Public landing & application page (`/affiliates`):** Indexable and listed in `public/sitemap.xml`. Applicants submit to `affiliateApplications` (public create-only rules, honeypot, rate limit, local draft autosave, optional device-only PDF/DOC/DOCX upload max 5 MB).
+- **Invitation-only login (`/affiliates/login`) & dashboard (`/affiliates/dashboard`):** Marked `noindex, nofollow`, excluded from `public/sitemap.xml`, and disallowed in `public/robots.txt`. There is **no** public sign-up, registration link, or Google sign-in.
+- **Role separation:** Agency admins live in `/admins/{uid}`; approved affiliates live in `/affiliates/{uid}` with custom claims `{ affiliate: true, affiliateActive: true }`. Affiliates cannot access the admin console or other affiliates' referrals, commissions, or messages.
+- **Affiliate Cloud Functions:** `adminCreateAffiliate`, `adminUpdateAffiliateStatus`, `adminUpdateAffiliateTier`, and `adminRemoveAffiliate` (owner-only, in `/functions/src/index.ts`).
+- **Disable public account creation (recommended):** In **Firebase Console → Authentication → Settings → User actions** (or Google Cloud Identity Platform settings), turn off **Enable create (sign-up)** so accounts can only be provisioned by owners via the Partner Console Cloud Functions.
+- **Deals defaults:** Initial commission deal percentages are **EXAMPLE** values with **Show deals publicly** turned **OFF** until finalized in **Admin → Affiliates → Deals & terms**.
+- **No bank/card data:** Payout arrangements happen outside the portal; bank account and card numbers are never collected or stored.
+- **Complete login separation:** `/affiliates/login` strictly checks `affiliates/{uid}` (`status == "active"`) and ONLY ever opens `/affiliates/dashboard`. Any non-affiliate (including agency admins) is signed out with `"This is the affiliate login. This account is not an affiliate account."` The hidden `©` double-click login strictly checks `admins/{uid}` (`active == true`) and ONLY ever opens `/admin`; non-admins (including affiliates) are signed out with `"Access denied."`
+
+#### Security Rules Test Matrix (`firestore.rules` & `storage.rules`)
+Run static & policy assertions with:
+```bash
+npx tsx --test src/utils/affiliates.test.ts
+```
+
+| Resource | Signed-out | Active Affiliate | Admin Member | Owner |
+| --- | --- | --- | --- | --- |
+| `admins` (list) | DENY | DENY | DENY | ALLOW |
+| `admins/{otherUid}` (get) | DENY | DENY | DENY | ALLOW |
+| `admins/{ownUid}` (get) | DENY | Own doc does not exist (returns null; cannot read others) | ALLOW (self) | ALLOW |
+| `applications` (read/list) | DENY | DENY | ALLOW | ALLOW |
+| `jobsPrivate` (read/list) | DENY | DENY | ALLOW | ALLOW |
+| `jobs` (draft / archived) | DENY | DENY | ALLOW | ALLOW |
+| `jobs` (open / filled) | ALLOW | ALLOW | ALLOW | ALLOW |
+| `messages` / `auditLog` / `reviewContacts` | DENY | DENY | ALLOW | ALLOW |
+| `reviews` (pending) | DENY | DENY | ALLOW | ALLOW |
+| `siteContent` (write / admin settings) | DENY | DENY | ALLOW | ALLOW |
+| `affiliates` (list) | DENY | DENY | ALLOW | ALLOW |
+| `affiliates/{ownUid}` (get) | DENY | ALLOW (self) | ALLOW | ALLOW |
+| `affiliates/{otherUid}` (get) | DENY | DENY | ALLOW | ALLOW |
+| `affiliateReferrals` (other affiliate's) | DENY | DENY | ALLOW | ALLOW |
+| `affiliateReferrals` (own) | DENY | ALLOW (read/create/notes only) | ALLOW | ALLOW |
+| `affiliateCommissions` (own) | DENY | ALLOW (read-only) | ALLOW | ALLOW |
+| `affiliateMessages` (own) | DENY | ALLOW (read/create/readByAffiliate only) | ALLOW | ALLOW |
+| `affiliateResources` / `affiliateAnnouncements` | DENY | ALLOW (read-only) | ALLOW | ALLOW |
+| `affiliateDeals/main` (when `showPublicly == false`) | DENY | ALLOW (read-only) | ALLOW | ALLOW |
+| Storage `affiliateReferrals/{otherUid}/**` | DENY | DENY | ALLOW (read) | ALLOW (read/delete) |
+
+

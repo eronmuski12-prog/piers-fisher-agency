@@ -2,6 +2,16 @@ import "../styles/main.css";
 import { onAuthStateChanged, signOut, type User } from "firebase/auth";
 import type { UploadTask } from "firebase/storage";
 import { startInactivitySignOut } from "../components/admin-auth-modal";
+import {
+  bindAdminAffiliatesEvents,
+  getAffiliateUnreadCounts,
+  loadAffiliateAdminData,
+  renderAdminAffiliatesSection,
+} from "../components/admin-affiliates-panel";
+import {
+  bindAdminBlogSlotsEvents,
+  renderAdminBlogSlotsSection,
+} from "../components/admin-blog-slots-panel";
 import { allJobIndustries, extraJobs, generateJobSlug, getJobSlug, jobTypes } from "../data/jobs";
 import { parseJobDescription } from "../lib/job-parser";
 import {
@@ -127,6 +137,7 @@ type AdminTab =
   | "placements"
   | "images"
   | "content"
+  | "affiliates"
   | "team"
   | "activity"
   | "export";
@@ -1297,10 +1308,28 @@ function renderJobsTab(): string {
             </div>
           </div>
 
-          <label class="app-check-card" style="max-width:260px;">
-            <input type="checkbox" name="featured"${j.featured ? " checked" : ""} />
-            <span>Mark as Featured Role</span>
-          </label>
+          <div style="display:grid;gap:0.75rem;">
+            <label class="app-check-card" style="max-width:260px;">
+              <input type="checkbox" name="featured"${j.featured ? " checked" : ""} />
+              <span>Mark as Featured Role</span>
+            </label>
+            <div style="display:grid;gap:0.65rem;padding:0.85rem;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg-alt);">
+              <label class="app-check-card" style="max-width:360px;">
+                <input type="checkbox" name="affiliateEligible"${j.affiliateEligible ? " checked" : ""} />
+                <span>Eligible for Affiliate Recruiter Referrals</span>
+              </label>
+              <div class="form-grid form-grid-2">
+                <div class="form-field">
+                  <label class="form-label" for="job-f-affrate">Affiliate Commission Rate (%)</label>
+                  <input id="job-f-affrate" name="affiliateCommissionRate" type="number" min="0" max="100" step="0.5" class="form-input" placeholder="e.g. 10" value="${typeof j.affiliateCommissionRate === "number" ? String(j.affiliateCommissionRate) : ""}" />
+                </div>
+                <div class="form-field">
+                  <label class="form-label" for="job-f-affnote">Affiliate Commission Note (optional)</label>
+                  <input id="job-f-affnote" name="affiliateCommissionNote" class="form-input" maxlength="300" placeholder="Shown in Affiliate Portal only" value="${escapeHtml(j.affiliateCommissionNote ?? "")}" />
+                </div>
+              </div>
+            </div>
+          </div>
 
           <div class="${getFieldWrapClass("companyOverview")}">
             <label class="form-label" for="job-f-compoverview">Company Overview${getFieldFlagHtml("companyOverview")}</label>
@@ -2791,6 +2820,8 @@ function renderImagesTab(): string {
       }
     </div>
 
+    ${renderAdminBlogSlotsSection(state.siteImages)}
+
     <div class="admin-card" style="margin-top:1.25rem;">
       <div class="admin-card-head">
         <h3>Library (${filtered.length} shown &middot; ${state.siteImages.length} total)</h3>
@@ -3467,6 +3498,7 @@ function renderShell(root: HTMLElement): void {
     { key: "placements", label: "Placements" },
     { key: "images", label: "Images" },
     { key: "content", label: "Site Content" },
+    { key: "affiliates", label: "Affiliates", badge: getAffiliateUnreadCounts().total },
     ...(isOwner() ? [{ key: "team" as AdminTab, label: "Team" }] : []),
     { key: "activity", label: "Activity" },
     ...(isOwner() ? [{ key: "export" as AdminTab, label: "CSV Export" }] : []),
@@ -3485,6 +3517,7 @@ function renderShell(root: HTMLElement): void {
   if (state.tab === "placements") mainContent = renderPlacementsTab();
   if (state.tab === "images") mainContent = renderImagesTab();
   if (state.tab === "content") mainContent = renderContentTab();
+  if (state.tab === "affiliates") mainContent = renderAdminAffiliatesSection();
   if (state.tab === "team" && isOwner()) mainContent = renderTeamTab();
   if (state.tab === "activity") mainContent = renderActivityTab();
   if (state.tab === "export" && isOwner()) mainContent = renderExportTab();
@@ -3543,9 +3576,27 @@ function bindEvents(root: HTMLElement): void {
       state.tab = (btn.dataset.tab as AdminTab) ?? "overview";
       state.jobDraft = null;
       state.editingJobId = null;
+      if (state.tab === "affiliates") {
+        renderShell(root);
+        void loadAffiliateAdminData(false).then(() => renderShell(root));
+        return;
+      }
       renderShell(root);
     });
   });
+
+  if (state.tab === "affiliates" && state.user) {
+    bindAdminAffiliatesEvents(
+      root,
+      {
+        user: state.user,
+        actorName: state.currentMember?.name ?? state.user.email ?? "Admin",
+        isOwner: isOwner(),
+        onNotify: (kind, text) => showBanner(kind, text),
+      },
+      () => renderShell(root),
+    );
+  }
 
   root.querySelectorAll<HTMLButtonElement>("[data-goto-tab]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -4275,6 +4326,11 @@ function bindEvents(root: HTMLElement): void {
         competenciesExpected: splitLines(String(fd.get("competenciesExpected") ?? "")),
         additionalSections: parseAdditionalSectionsText(String(fd.get("additionalSectionsText") ?? "")),
         sample: state.jobDraft?.sample ?? false,
+        affiliateEligible: jobForm.querySelector<HTMLInputElement>('input[name="affiliateEligible"]')?.checked ?? false,
+        ...(String(fd.get("affiliateCommissionRate") ?? "").trim() !== ""
+          ? { affiliateCommissionRate: Math.min(100, Math.max(0, Number(fd.get("affiliateCommissionRate")))) }
+          : {}),
+        affiliateCommissionNote: String(fd.get("affiliateCommissionNote") ?? "").trim(),
         createdAt: state.jobDraft?.createdAt,
       };
     };
@@ -5120,6 +5176,13 @@ function bindEvents(root: HTMLElement): void {
         showBanner("error", getReadableFirebaseError(err));
       }
     });
+  });
+
+  bindAdminBlogSlotsEvents(root, {
+    siteImages: state.siteImages,
+    showBanner,
+    audit: (action, entityType, entityId, summary, details) =>
+      audit(action, entityType as AuditEntityType, entityId, summary, details),
   });
 
   // Activity Log filter events

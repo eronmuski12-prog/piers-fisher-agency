@@ -18,6 +18,7 @@ const PRIMARY_NAV: readonly NavItem[] = [
   { key: "gallery", label: "Gallery", href: "/gallery" },
   { key: "reviews", label: "Reviews", href: "/reviews" },
   { key: "blog", label: "Insights", href: "/blog" },
+  { key: "affiliates", label: "Affiliates", href: "/affiliates" },
   { key: "contact", label: "Contact", href: "/contact" },
 ];
 

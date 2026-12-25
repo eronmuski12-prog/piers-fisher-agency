@@ -22,10 +22,14 @@
       { "source": "/blog-post.html", "destination": "/blog-post", "type": 301 },
       { "source": "/contact.html", "destination": "/contact", "type": 301 },
       { "source": "/privacy.html", "destination": "/privacy", "type": 301 },
-      { "source": "/admin.html", "destination": "/admin", "type": 301 }
+      { "source": "/admin.html", "destination": "/admin", "type": 301 },
+      { "source": "/affiliates.html", "destination": "/affiliates", "type": 301 }
     ],
     "rewrites": [
-      { "source": "/jobs/**", "destination": "/job.html" }
+      { "source": "/jobs/**", "destination": "/job.html" },
+      { "source": "/blog/**", "destination": "/blog-post.html" },
+      { "source": "/affiliates/login", "destination": "/affiliates-login.html" },
+      { "source": "/affiliates/dashboard", "destination": "/affiliates-dashboard.html" }
     ]
   },
   "functions": [

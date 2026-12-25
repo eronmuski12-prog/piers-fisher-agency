@@ -63,6 +63,7 @@ async function writeAudit(params: {
   actorName: string;
   actorEmail: string;
   action: string;
+  entityType?: "team" | "affiliate" | "affiliateApplication";
   entityId: string;
   entityLabel: string;
   details?: string;
@@ -72,7 +73,7 @@ async function writeAudit(params: {
     actorName: params.actorName.slice(0, 160),
     actorEmail: params.actorEmail,
     action: params.action.slice(0, 120),
-    entityType: "team",
+    entityType: params.entityType ?? "team",
     entityId: params.entityId.slice(0, 128),
     entityLabel: params.entityLabel.slice(0, 240),
     ...(params.details ? { details: params.details.slice(0, 600) } : {}),
@@ -291,3 +292,255 @@ export const adminRemoveTeamMember = onCall(async (request) => {
 
   return { uid: targetUid, removed: true };
 });
+
+// ---------------------------------------------------------------------------
+// Affiliate Recruiter Account Lifecycle (Owner-only, strictly separate from /admins)
+// ---------------------------------------------------------------------------
+
+type AffiliateTier = "Partner" | "Senior Partner" | "Preferred";
+type AffiliateStatus = "active" | "suspended" | "removed";
+
+function isValidAffiliateTier(val: unknown): val is AffiliateTier {
+  return val === "Partner" || val === "Senior Partner" || val === "Preferred";
+}
+
+function isValidAffiliateStatus(val: unknown): val is AffiliateStatus {
+  return val === "active" || val === "suspended" || val === "removed";
+}
+
+function asStringArray(val: unknown, maxItems = 25): string[] {
+  if (!Array.isArray(val)) return [];
+  return val
+    .filter((item): item is string => typeof item === "string")
+    .map((s) => s.trim().slice(0, 120))
+    .filter(Boolean)
+    .slice(0, maxItems);
+}
+
+export const adminCreateAffiliate = onCall(async (request) => {
+  const caller = await requireActiveOwner(request);
+  const payload = (request.data ?? {}) as Record<string, unknown>;
+
+  const name = asTrimmedString(payload.name, 160);
+  const email = asTrimmedString(payload.email, 200).toLowerCase();
+  const company = asTrimmedString(payload.company, 200) || "Independent";
+  const country = asTrimmedString(payload.country, 120);
+  const region = asTrimmedString(payload.region, 160);
+  const regions = asStringArray(payload.regions);
+  const specialties = asStringArray(payload.specialties);
+  const tier = payload.tier;
+  const tempPassword = typeof payload.temporaryPassword === "string" ? payload.temporaryPassword : "";
+  const applicationId = asTrimmedString(payload.applicationId, 128);
+
+  if (name.length < 2) {
+    throw new HttpsError("invalid-argument", "Name must be at least 2 characters.");
+  }
+  if (!EMAIL_RE.test(email)) {
+    throw new HttpsError("invalid-argument", "A valid email address is required.");
+  }
+  if (!isValidAffiliateTier(tier)) {
+    throw new HttpsError("invalid-argument", "Tier must be Partner, Senior Partner, or Preferred.");
+  }
+  if (!validatePassword(tempPassword)) {
+    throw new HttpsError("invalid-argument", "Temporary password must be between 10 and 128 characters.");
+  }
+
+  let createdUid = "";
+  try {
+    const userRecord = await adminAuth.createUser({
+      email,
+      password: tempPassword,
+      displayName: name,
+      disabled: false,
+      emailVerified: false,
+    });
+    createdUid = userRecord.uid;
+  } catch (err) {
+    const code = (err as { code?: string } | null)?.code ?? "";
+    if (code === "auth/email-already-exists") {
+      throw new HttpsError("already-exists", "An account with this email already exists.");
+    }
+    throw new HttpsError("internal", "Failed to create affiliate account.");
+  }
+
+  try {
+    await adminAuth.setCustomUserClaims(createdUid, {
+      affiliate: true,
+      affiliateActive: true,
+    });
+    await db.collection("affiliates").doc(createdUid).set({
+      uid: createdUid,
+      name,
+      email,
+      company,
+      ...(country ? { country } : {}),
+      ...(region ? { region } : {}),
+      regions,
+      specialties,
+      tier,
+      status: "active",
+      mustChangePassword: true,
+      notificationPrefs: {
+        referralUpdates: true,
+        commissionUpdates: true,
+        announcements: true,
+        messages: true,
+      },
+      ...(applicationId ? { applicationId } : {}),
+      createdAt: FieldValue.serverTimestamp(),
+      createdBy: caller.uid,
+      lastLoginAt: null,
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+    if (applicationId) {
+      await db.collection("affiliateApplications").doc(applicationId).update({
+        status: "approved",
+        read: true,
+        createdAffiliateUid: createdUid,
+        updatedAt: FieldValue.serverTimestamp(),
+      }).catch(() => undefined);
+    }
+    await writeAudit({
+      actorUid: caller.uid,
+      actorName: caller.doc.name,
+      actorEmail: caller.doc.email,
+      action: "Created affiliate account",
+      entityType: "affiliate",
+      entityId: createdUid,
+      entityLabel: `${name} (${email})`,
+      details: `Tier: ${tier}${applicationId ? ` · From app ${applicationId}` : ""}`,
+    });
+  } catch (err) {
+    await adminAuth.deleteUser(createdUid).catch(() => undefined);
+    throw err instanceof HttpsError
+      ? err
+      : new HttpsError("internal", "Failed to save affiliate profile.");
+  }
+
+  return { uid: createdUid, email, tier };
+});
+
+export const adminUpdateAffiliateStatus = onCall(async (request) => {
+  const caller = await requireActiveOwner(request);
+  const payload = (request.data ?? {}) as Record<string, unknown>;
+  const targetUid = asTrimmedString(payload.uid, 128);
+  const status = payload.status;
+
+  if (!targetUid) {
+    throw new HttpsError("invalid-argument", "Target UID is required.");
+  }
+  if (!isValidAffiliateStatus(status)) {
+    throw new HttpsError("invalid-argument", "Invalid affiliate status.");
+  }
+
+  const ref = db.collection("affiliates").doc(targetUid);
+  const snap = await ref.get();
+  if (!snap.exists) {
+    throw new HttpsError("not-found", "Affiliate account not found.");
+  }
+  const existing = snap.data() as { name?: string; email?: string; status?: string };
+  const isActive = status === "active";
+
+  await adminAuth.updateUser(targetUid, { disabled: !isActive });
+  await adminAuth.setCustomUserClaims(targetUid, {
+    affiliate: true,
+    affiliateActive: isActive,
+  });
+  if (!isActive) {
+    await adminAuth.revokeRefreshTokens(targetUid);
+  }
+  await ref.update({
+    status,
+    updatedAt: FieldValue.serverTimestamp(),
+  });
+
+  await writeAudit({
+    actorUid: caller.uid,
+    actorName: caller.doc.name,
+    actorEmail: caller.doc.email,
+    action: `Set affiliate status: ${status}`,
+    entityType: "affiliate",
+    entityId: targetUid,
+    entityLabel: `${existing.name ?? ""} (${existing.email ?? ""})`,
+    details: `${existing.status ?? "unknown"} → ${status}`,
+  });
+
+  return { ok: true, uid: targetUid, status };
+});
+
+export const adminUpdateAffiliateTier = onCall(async (request) => {
+  const caller = await requireActiveOwner(request);
+  const payload = (request.data ?? {}) as Record<string, unknown>;
+  const targetUid = asTrimmedString(payload.uid, 128);
+  const tier = payload.tier;
+
+  if (!targetUid) {
+    throw new HttpsError("invalid-argument", "Target UID is required.");
+  }
+  if (!isValidAffiliateTier(tier)) {
+    throw new HttpsError("invalid-argument", "Invalid affiliate tier.");
+  }
+
+  const ref = db.collection("affiliates").doc(targetUid);
+  const snap = await ref.get();
+  if (!snap.exists) {
+    throw new HttpsError("not-found", "Affiliate account not found.");
+  }
+  const existing = snap.data() as { name?: string; email?: string; tier?: string };
+
+  await ref.update({
+    tier,
+    updatedAt: FieldValue.serverTimestamp(),
+  });
+
+  await writeAudit({
+    actorUid: caller.uid,
+    actorName: caller.doc.name,
+    actorEmail: caller.doc.email,
+    action: "Changed affiliate tier",
+    entityType: "affiliate",
+    entityId: targetUid,
+    entityLabel: `${existing.name ?? ""} (${existing.email ?? ""})`,
+    details: `${existing.tier ?? "unknown"} → ${tier}`,
+  });
+
+  return { ok: true, uid: targetUid, tier };
+});
+
+export const adminRemoveAffiliate = onCall(async (request) => {
+  const caller = await requireActiveOwner(request);
+  const payload = (request.data ?? {}) as Record<string, unknown>;
+  const targetUid = asTrimmedString(payload.uid, 128);
+
+  if (!targetUid) {
+    throw new HttpsError("invalid-argument", "Target UID is required.");
+  }
+
+  const ref = db.collection("affiliates").doc(targetUid);
+  const snap = await ref.get();
+  if (!snap.exists) {
+    throw new HttpsError("not-found", "Affiliate account not found.");
+  }
+  const existing = snap.data() as { name?: string; email?: string };
+
+  await ref.delete();
+  await adminAuth.deleteUser(targetUid).catch((err: unknown) => {
+    const code = (err as { code?: string } | null)?.code ?? "";
+    if (code !== "auth/user-not-found") {
+      throw err;
+    }
+  });
+
+  await writeAudit({
+    actorUid: caller.uid,
+    actorName: caller.doc.name,
+    actorEmail: caller.doc.email,
+    action: "Removed affiliate account",
+    entityType: "affiliate",
+    entityId: targetUid,
+    entityLabel: `${existing.name ?? ""} (${existing.email ?? ""})`,
+  });
+
+  return { ok: true, uid: targetUid, removed: true };
+});
+

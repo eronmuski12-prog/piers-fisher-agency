@@ -10,6 +10,7 @@ export type NavKey =
   | "gallery"
   | "reviews"
   | "blog"
+  | "affiliates"
   | "contact";
 
 export type ImageCategory =
@@ -167,6 +168,9 @@ export interface Job {
   readonly competenciesExpected?: readonly string[];
   readonly additionalSections?: readonly JobAdditionalSection[];
   readonly sample?: boolean;
+  readonly affiliateEligible?: boolean;
+  readonly affiliateCommissionRate?: number;
+  readonly affiliateCommissionNote?: string;
   readonly createdAt?: number;
   readonly updatedAt?: number;
 }
@@ -428,7 +432,15 @@ export type AuditEntityType =
   | "message"
   | "siteContent"
   | "review"
-  | "team";
+  | "team"
+  | "affiliateApplication"
+  | "affiliate"
+  | "affiliateReferral"
+  | "affiliateCommission"
+  | "affiliateDeal"
+  | "affiliateResource"
+  | "affiliateAnnouncement"
+  | "affiliateMessage";
 
 export interface AuditLogEntry {
   readonly id: string;
@@ -495,12 +507,33 @@ export interface TeamMember {
 export type BlogCategory =
   | "Executive Search"
   | "Compensation"
+  | "Compensation and Careers"
   | "Hiring Strategy"
   | "Career Advice";
+
+export interface BlogImageSlot {
+  readonly slot: number;
+  readonly label: string;
+  readonly width: number;
+  readonly height: number;
+  readonly alt: string;
+  readonly subject: string;
+  readonly searchTerm: string;
+  readonly fallbackCategory: string;
+  readonly imageKey?: string;
+}
+
+export type BlogBlock =
+  | { readonly type: "paragraph"; readonly text: string }
+  | { readonly type: "subheading"; readonly text: string }
+  | { readonly type: "bullets"; readonly items: readonly string[] };
 
 export interface BlogSection {
   readonly heading: string;
   readonly paragraphs: readonly string[];
+  readonly blocks?: readonly BlogBlock[];
+  readonly bullets?: readonly string[];
+  readonly imageSlotAfter?: number;
 }
 
 export interface BlogPost {
@@ -508,12 +541,22 @@ export interface BlogPost {
   readonly title: string;
   readonly category: BlogCategory;
   readonly date: string;
+  readonly dateIso?: string;
   readonly readTime: string;
   readonly author: string;
-  readonly authorRole: string;
+  readonly authorRole?: string;
   readonly imageKey: string;
   readonly excerpt: string;
+  readonly status?: "published" | "draft";
+  readonly heroImageSlot?: number;
+  readonly intro?: readonly string[];
+  readonly imageSlots?: readonly BlogImageSlot[];
   readonly sections: readonly BlogSection[];
+  readonly sources?: readonly string[];
+  readonly sourceFootnote?: string;
+  readonly ctaTitle?: string;
+  readonly ctaBody?: string;
+  readonly ctaLabel?: string;
 }
 
 export interface FaqItem {
@@ -574,3 +617,247 @@ export interface ValidationRule {
 }
 
 export type ValidationErrors = Record<string, string>;
+
+// ---------------------------------------------------------------------------
+// Affiliate Recruiter Portal Types
+// ---------------------------------------------------------------------------
+
+export type AffiliateTier = "Partner" | "Senior Partner" | "Preferred";
+export type AffiliateStatus = "active" | "suspended" | "removed";
+export type AffiliateApplicationStatus = "new" | "reviewing" | "approved" | "declined";
+
+export interface AffiliateApplication {
+  readonly id: string;
+  readonly referenceNumber: string;
+  readonly status: AffiliateApplicationStatus;
+  readonly read: boolean;
+  readonly fullName: string;
+  readonly company: string;
+  readonly country: string;
+  readonly region: string;
+  readonly yearsRecruiting: string;
+  readonly industries: readonly string[];
+  readonly industryOther?: string;
+  readonly recruitingRegions: readonly string[];
+  readonly typicalRoles: string;
+  readonly candidateNetworkSize: string;
+  readonly clientRelationshipsSize: string;
+  readonly websiteUrl?: string;
+  readonly profileDocUrl?: string;
+  readonly profileDocFileName?: string;
+  readonly profileDocContentType?: string;
+  readonly profileDocSizeBytes?: number;
+  readonly profileDocStoragePath?: string;
+  readonly hearAboutUs: string;
+  readonly message: string;
+  readonly contactEmail: string;
+  readonly contactPhone?: string;
+  readonly consentConfirmed: boolean;
+  readonly signature: string;
+  readonly adminNotes?: string;
+  readonly reminderSent?: boolean;
+  readonly createdAffiliateUid?: string;
+  readonly website?: string;
+  readonly createdAt: number;
+  readonly updatedAt?: number;
+}
+
+export interface AffiliateCommissionRates {
+  readonly candidateReferralPct: number;
+  readonly clientReferralPct: number;
+  readonly coRecruitingPct: number;
+}
+
+export interface AffiliateNotificationPrefs {
+  readonly referralUpdates: boolean;
+  readonly commissionUpdates: boolean;
+  readonly announcements: boolean;
+  readonly messages: boolean;
+}
+
+export interface AffiliateAccount {
+  readonly id: string;
+  readonly uid: string;
+  readonly name: string;
+  readonly email: string;
+  readonly company: string;
+  readonly country?: string;
+  readonly region?: string;
+  readonly regions: readonly string[];
+  readonly specialties: readonly string[];
+  readonly tier: AffiliateTier;
+  readonly status: AffiliateStatus;
+  readonly mustChangePassword: boolean;
+  readonly commissionRates?: Partial<AffiliateCommissionRates>;
+  readonly notificationPrefs: AffiliateNotificationPrefs;
+  readonly applicationId?: string;
+  readonly adminNotes?: string;
+  readonly createdAt: number;
+  readonly createdBy: string;
+  readonly lastLoginAt?: number | null;
+  readonly updatedAt?: number;
+}
+
+export type AffiliateReferralType = "candidate" | "client";
+
+export type AffiliateReferralStatus =
+  | "Submitted"
+  | "Under review"
+  | "Accepted"
+  | "Interviewing"
+  | "Offer"
+  | "Placed"
+  | "Not progressed";
+
+export interface AffiliateReferralNote {
+  readonly id: string;
+  readonly authorRole: "affiliate" | "admin";
+  readonly authorName: string;
+  readonly text: string;
+  readonly isPrivate?: boolean;
+  readonly createdAt: number;
+}
+
+export interface AffiliateReferral {
+  readonly id: string;
+  readonly referenceNumber: string;
+  readonly affiliateUid: string;
+  readonly affiliateName: string;
+  readonly affiliateCompany?: string;
+  readonly type: AffiliateReferralType;
+  readonly status: AffiliateReferralStatus;
+  // Candidate referral fields
+  readonly candidateName?: string;
+  readonly candidateEmail?: string;
+  readonly candidatePhone?: string;
+  readonly candidateLocation?: string;
+  readonly candidateLinkedIn?: string;
+  readonly jobId?: string;
+  readonly jobTitle?: string;
+  readonly resumeUrl?: string;
+  readonly resumeFileName?: string;
+  readonly resumeContentType?: string;
+  readonly resumeSizeBytes?: number;
+  readonly resumeStoragePath?: string;
+  // Client lead fields
+  readonly clientCompany?: string;
+  readonly clientContactName?: string;
+  readonly clientContactEmail?: string;
+  readonly clientContactPhone?: string;
+  readonly clientRoleBrief?: string;
+  readonly clientEstimatedFeeUsd?: number;
+  // Shared fields
+  readonly summary: string;
+  readonly consentConfirmed: boolean;
+  readonly duplicateFlag?: boolean;
+  readonly duplicateWarning?: string;
+  readonly claimedAt: number;
+  readonly reviewStartedAt?: number | null;
+  readonly affiliateNotes: readonly AffiliateReferralNote[];
+  readonly adminPrivateNotes?: string;
+  readonly linkedApplicationId?: string;
+  readonly linkedPlacementId?: string;
+  readonly placementFeeUsd?: number;
+  readonly placementStartDate?: string;
+  readonly commissionId?: string;
+  readonly createdAt: number;
+  readonly updatedAt?: number;
+}
+
+export type AffiliateCommissionStatus = "Pending" | "Approved" | "Paid" | "Rejected";
+
+export interface AffiliateCommission {
+  readonly id: string;
+  readonly affiliateUid: string;
+  readonly affiliateName: string;
+  readonly referralId: string;
+  readonly referralRef: string;
+  readonly roleOrClient: string;
+  readonly dealType: "candidate" | "client" | "co_recruiting" | "bonus";
+  readonly feeBasisUsd: number;
+  readonly commissionPct: number;
+  readonly commissionAmountUsd: number;
+  readonly status: AffiliateCommissionStatus;
+  readonly placementStartDate?: string;
+  readonly payoutDate?: string;
+  readonly payoutReference?: string;
+  readonly notes?: string;
+  readonly editHistory?: readonly {
+    readonly editedBy: string;
+    readonly summary: string;
+    readonly at: number;
+  }[];
+  readonly createdAt: number;
+  readonly updatedAt?: number;
+}
+
+export interface AffiliateTierBonus {
+  readonly placementsPerQuarter: number;
+  readonly bonusUsd: number;
+  readonly label: string;
+}
+
+export interface AffiliateDealItem {
+  readonly id: string;
+  readonly title: string;
+  readonly description: string;
+  readonly rateLabel: string;
+  readonly ratePct: number;
+  readonly terms: string;
+}
+
+export interface AffiliateDealsConfig {
+  readonly showPublicly: boolean;
+  readonly isExampleSeed: boolean;
+  readonly candidateReferralPct: number;
+  readonly clientReferralPct: number;
+  readonly coRecruitingByTier: {
+    readonly Partner: number;
+    readonly "Senior Partner": number;
+    readonly Preferred: number;
+  };
+  readonly tierBonuses: readonly AffiliateTierBonus[];
+  readonly deals: readonly AffiliateDealItem[];
+  readonly paymentConditions: string;
+  readonly disclaimer: string;
+  readonly updatedAt?: number;
+}
+
+export interface AffiliateResource {
+  readonly id: string;
+  readonly title: string;
+  readonly description: string;
+  readonly category: "Agreement" | "Brand & Deck" | "Playbook" | "Role Brief" | "Other";
+  readonly fileUrl: string;
+  readonly fileName: string;
+  readonly contentType: string;
+  readonly sizeBytes: number;
+  readonly storagePath: string;
+  readonly active: boolean;
+  readonly createdAt: number;
+  readonly updatedAt?: number;
+}
+
+export interface AffiliateAnnouncement {
+  readonly id: string;
+  readonly title: string;
+  readonly body: string;
+  readonly priority: "info" | "important" | "urgent";
+  readonly active: boolean;
+  readonly createdAt: number;
+  readonly updatedAt?: number;
+}
+
+export interface AffiliateMessage {
+  readonly id: string;
+  readonly affiliateUid: string;
+  readonly affiliateName: string;
+  readonly senderRole: "affiliate" | "admin";
+  readonly senderName: string;
+  readonly subject?: string;
+  readonly body: string;
+  readonly readByAffiliate: boolean;
+  readonly readByAdmin: boolean;
+  readonly createdAt: number;
+}
+

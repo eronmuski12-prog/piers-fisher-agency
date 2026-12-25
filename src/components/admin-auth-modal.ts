@@ -78,10 +78,10 @@ function ensureModal(): HTMLElement {
         </form>
         <div id="admin-not-team-panel" hidden>
           <div class="form-status is-error" role="alert" style="margin-bottom:0.9rem;">
-            Access denied — your account is not active on the team yet.
+            Access denied.
           </div>
           <p style="font-size:0.88rem;color:var(--text-muted);margin:0 0 0.85rem;">
-            Share the details below with a team owner to get access. For security, you have been signed out.
+            This account is not authorized for the admin console. For security, you have been signed out.
           </p>
           <div style="padding:0.8rem 0.95rem;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg-alt);display:grid;gap:0.55rem;font-size:0.86rem;">
             <div>

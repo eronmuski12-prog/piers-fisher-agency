@@ -10,7 +10,11 @@
 /reviews.html    /reviews     301!
 /blog.html       /blog        301!
 /blog-post.html  /blog-post   301!
+/blog/*          /blog-post.html 200
 /contact.html    /contact     301!
 /privacy.html        /privacy        301!
 /admin.html          /admin          301!
+/affiliates.html     /affiliates     301!
+/affiliates/login    /affiliates-login.html     200
+/affiliates/dashboard /affiliates-dashboard.html 200
 /*               /404.html    404

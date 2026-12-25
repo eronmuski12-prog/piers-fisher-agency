@@ -26,10 +26,19 @@
           if (m) m.setAttribute("content", t === "dark" ? "#1C1814" : "#FAF7F0");
           var p = window.location.pathname || "";
           var jm = p.match(/^\/jobs\/([^/]+)\/?$/);
+          var bm = p.match(/^\/blog\/([^/]+)\/?$/);
           if (jm && jm[1] && jm[1].indexOf(".") === -1) {
             var slug = jm[1];
             try { slug = decodeURIComponent(slug); } catch (err) {}
             window.location.replace("/job?slug=" + encodeURIComponent(slug));
+          } else if (bm && bm[1] && bm[1].indexOf(".") === -1) {
+            var bslug = bm[1];
+            try { bslug = decodeURIComponent(bslug); } catch (err) {}
+            window.location.replace("/blog-post?slug=" + encodeURIComponent(bslug));
+          } else if (/^\/affiliates\/login\/?$/.test(p)) {
+            window.location.replace("/affiliates-login");
+          } else if (/^\/affiliates\/dashboard\/?$/.test(p)) {
+            window.location.replace("/affiliates-dashboard");
           }
         } catch (e) {}
       })();
