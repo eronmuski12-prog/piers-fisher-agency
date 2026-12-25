@@ -2,6 +2,7 @@ import "../styles/main.css";
 import { initBackToTop } from "../components/back-to-top";
 import { initCookieBanner } from "../components/cookie-banner";
 import {
+  initBlurUpImages,
   initDynamicMedia,
   renderPhotoMarqueeHtml,
 } from "../components/dynamic-media";
@@ -18,8 +19,10 @@ import {
   getBlogPostPath,
   getBlogSlotPlacement,
   renderRichInlineHtml,
+  sortBlogPostsWithFeatured,
 } from "../utils/blog-format";
 import { escapeHtml, onReady, qs } from "../utils/dom";
+import { initImageFallbacks } from "../utils/image-fallback";
 import { getQueryParam } from "../utils/query";
 import { sanitizeExternalUrl } from "../utils/security";
 
@@ -97,6 +100,11 @@ function pickFallbackImageKey(
   }
 }
 
+function renderHeroSnowHtml(): string {
+  const flakes = Array.from({ length: 14 }, (_v, i) => `<span class="snowflake snowflake-${i + 1}"></span>`).join("");
+  return `<div class="article-hero-snow" aria-hidden="true">${flakes}</div>`;
+}
+
 function renderSlotFigureHtml(
   slot: BlogImageSlot,
   imageKey: string,
@@ -105,6 +113,7 @@ function renderSlotFigureHtml(
     lazy: boolean;
     postTitle: string;
     postMeta: string;
+    snowOverlay?: boolean;
   },
 ): string {
   const aspectRatio = `${slot.width} / ${slot.height}`;
@@ -137,6 +146,7 @@ function renderSlotFigureHtml(
           lightboxCaption: slot.alt,
           lightboxMeta: `${options.postTitle} · ${options.postMeta}`,
         })}
+        ${options.snowOverlay ? renderHeroSnowHtml() : ""}
       </div>
     </figure>
   `;
@@ -192,7 +202,9 @@ function renderBlogPostPage(): void {
     return;
   }
 
-  const publishedPosts = blogPosts.filter((p) => p.status !== "draft");
+  const publishedPosts = sortBlogPostsWithFeatured(
+    blogPosts.filter((p) => p.status !== "draft"),
+  );
   const slug = extractBlogSlugFromPath(window.location.pathname) || getQueryParam("slug");
   const post = publishedPosts.find((p) => p.slug === slug) ?? publishedPosts[0];
   const relatedPosts = publishedPosts.filter((p) => p.slug !== post.slug).slice(0, 3);
@@ -236,6 +248,7 @@ function renderBlogPostPage(): void {
         lazy: false,
         postTitle: post.title,
         postMeta: `${post.category} · ${post.date}`,
+        snowOverlay: Boolean(post.festiveTheme),
       })
     : `<figure class="article-slot-figure article-slot-hero" data-blog-slot="1">
         <div class="article-slot-frame" style="aspect-ratio:16 / 9;">
@@ -247,6 +260,7 @@ function renderBlogPostPage(): void {
             lightboxCaption: post.title,
             lightboxMeta: `${post.category} · ${post.date}`,
           })}
+          ${post.festiveTheme ? renderHeroSnowHtml() : ""}
         </div>
       </figure>`;
 
@@ -331,7 +345,7 @@ function renderBlogPostPage(): void {
   root.innerHTML = `
     <section class="section article-page-section">
       <div class="container">
-        <article class="article-editorial">
+        <article class="article-editorial${post.festiveTheme ? " article-editorial--festive" : ""}">
           <header class="article-header">
             <div class="article-top-bar">
               <a href="/blog" class="article-back-link">&larr; Back to blog</a>
@@ -346,6 +360,7 @@ function renderBlogPostPage(): void {
               <span class="article-reading-chip">${escapeHtml(post.readTime)}</span>
             </div>
             <h1 class="article-title">${escapeHtml(post.title)}</h1>
+            ${post.festiveTheme ? '<div class="article-festive-rule" aria-hidden="true"></div>' : ""}
             <p class="article-excerpt">${escapeHtml(post.excerpt)}</p>
             <p class="article-byline">By <strong>${escapeHtml(post.author)}</strong>${bylineRole}</p>
           </header>
@@ -384,7 +399,16 @@ function renderBlogPostPage(): void {
         <h2 class="parallax-title">${escapeHtml(post.ctaTitle ?? "Discussing an upcoming leadership hire or compensation package?")}</h2>
         ${post.ctaBody ? `<p class="article-cta-copy">${escapeHtml(post.ctaBody)}</p>` : ""}
         <div class="hero-ctas" style="justify-content:center;">
-          <a href="/contact" class="btn btn-gold">${escapeHtml(post.ctaLabel ?? "Contact us")}</a>
+          ${
+            post.ctaLinks && post.ctaLinks.length > 0
+              ? post.ctaLinks
+                  .map((cta) => {
+                    const cls = cta.variant === "outline" ? "btn btn-outline article-cta-outline" : "btn btn-gold";
+                    return `<a href="${escapeHtml(cta.href)}" class="${cls}">${escapeHtml(cta.label)}</a>`;
+                  })
+                  .join("")
+              : `<a href="/contact" class="btn btn-gold">${escapeHtml(post.ctaLabel ?? "Contact us")}</a>`
+          }
         </div>
       </div>
     </section>
@@ -405,6 +429,9 @@ function renderBlogPostPage(): void {
       ${renderPhotoMarqueeHtml(marqueeA, marqueeB)}
     </section>
   `;
+
+  initImageFallbacks(root);
+  initBlurUpImages(root);
 
   // Wire Copy link buttons
   const copyButtons = root.querySelectorAll<HTMLButtonElement>("[data-copy-article-link]");

@@ -37,10 +37,47 @@ export function extractBlogSlugFromPath(pathname: string): string {
 }
 
 /**
- * Strip literal `[IMAGE SLOT n]` markers if any accidentally appear in raw text.
+ * Strip literal `[IMAGE SLOT n]` or `[CALL TO ACTION BAND]` markers if any appear in raw text.
  */
 export function stripImageSlotMarkers(text: string): string {
-  return text.replace(/\[IMAGE SLOT\s+\d+[^\]]*\]/gi, "").trim();
+  return text
+    .replace(/\[IMAGE SLOT\s+\d+[^\]]*\]/gi, "")
+    .replace(/\[CALL TO ACTION BAND\]/gi, "")
+    .trim();
+}
+
+/**
+ * Returns true while a post's `featuredUntil` date (`YYYY-MM-DD`, inclusive)
+ * has not passed relative to `now`.
+ */
+export function isBlogPostFeatured(
+  post: { readonly featuredUntil?: string },
+  now: Date = new Date(),
+): boolean {
+  if (!post.featuredUntil) {
+    return false;
+  }
+  const todayIso = now.toISOString().slice(0, 10);
+  return todayIso <= post.featuredUntil;
+}
+
+/**
+ * Returns posts with actively featured posts moved first while preserving relative order.
+ */
+export function sortBlogPostsWithFeatured<T extends { readonly featuredUntil?: string }>(
+  posts: readonly T[],
+  now: Date = new Date(),
+): T[] {
+  const featured: T[] = [];
+  const regular: T[] = [];
+  for (const post of posts) {
+    if (isBlogPostFeatured(post, now)) {
+      featured.push(post);
+    } else {
+      regular.push(post);
+    }
+  }
+  return [...featured, ...regular];
 }
 
 /**
@@ -65,11 +102,14 @@ export function renderRichInlineHtml(rawText: string): string {
 
   // 1. Replace markdown links `[label](url)` with safe anchor tokens.
   let working = cleaned.replace(
-    /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
+    /\[([^\]]+)\]\(([^\s)]+)\)/g,
     (_full, label: string, url: string) => {
+      if (!/^https?:\/\//i.test(url)) {
+        return pushToken(escapeHtml(label));
+      }
       const safeUrl = sanitizeExternalUrl(url);
       if (!safeUrl) {
-        return escapeHtml(label);
+        return pushToken(escapeHtml(label));
       }
       return pushToken(
         `<a href="${escapeHtml(safeUrl)}" class="article-inline-link" target="_blank" rel="noopener noreferrer">${escapeHtml(label)}</a>`,

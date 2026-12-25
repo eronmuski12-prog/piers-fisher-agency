@@ -15,7 +15,12 @@ import { createImagePicker, getImage, renderImageHtml } from "../data/images";
 import { blogCategories, blogPosts } from "../data/posts";
 import { subscribeSiteImages } from "../lib/firestore-service";
 import type { SiteImage } from "../types";
-import { getBlogPostPath, getBlogSlotPlacement } from "../utils/blog-format";
+import {
+  getBlogPostPath,
+  getBlogSlotPlacement,
+  isBlogPostFeatured,
+  sortBlogPostsWithFeatured,
+} from "../utils/blog-format";
 import { escapeHtml, onReady, qs, qsa } from "../utils/dom";
 import { initImageFallbacks } from "../utils/image-fallback";
 import { sanitizeExternalUrl } from "../utils/security";
@@ -82,6 +87,7 @@ function renderBlogPage(): void {
           </div>
           <span class="meta-line" data-blog-count>${blogPosts.length} articles</span>
         </div>
+        <div data-blog-featured></div>
         <div class="blog-grid" data-blog-grid></div>
       </div>
     </section>
@@ -114,15 +120,37 @@ function renderBlogPage(): void {
     </section>
   `;
 
+  const featuredEl = qs<HTMLElement>("[data-blog-featured]");
   const grid = qs<HTMLElement>("[data-blog-grid]");
   const countEl = qs<HTMLElement>("[data-blog-count]");
   const buttons = qsa<HTMLButtonElement>("[data-blog-filter]");
+
+  const resolveCardMediaHtml = (post: (typeof blogPosts)[number], idx: number, sizes: string, widths: number[], lazy = true): string => {
+    const slotPlacement = getBlogSlotPlacement(post.slug, post.heroImageSlot ?? 1);
+    const exactOverride = liveBlogImages.find((img) => img.placement === slotPlacement) ?? null;
+    const genericBlogImages = liveBlogImages.filter((img) => !img.placement?.includes(":slot-"));
+    const override =
+      exactOverride ??
+      (genericBlogImages.length > 0 ? genericBlogImages[idx % genericBlogImages.length] : null);
+    const safeOverride = override ? sanitizeExternalUrl(override.url) : "";
+    if (safeOverride) {
+      return `<img src="${escapeHtml(safeOverride)}" alt="${escapeHtml(override?.altText || post.title)}" loading="${lazy ? "lazy" : "eager"}" decoding="${lazy ? "async" : "sync"}" data-fallback-key="${escapeHtml(post.imageKey)}" />`;
+    }
+    return renderImageHtml(post.imageKey, {
+      sizes,
+      widths,
+      lazy,
+      blurUp: lazy,
+    });
+  };
 
   const renderGrid = (): void => {
     if (!grid || !countEl) {
       return;
     }
-    const visiblePosts = blogPosts.filter((post) => post.status !== "draft");
+    const visiblePosts = sortBlogPostsWithFeatured(
+      blogPosts.filter((post) => post.status !== "draft"),
+    );
     const filtered =
       activeCategory === "All"
         ? visiblePosts
@@ -130,26 +158,45 @@ function renderBlogPage(): void {
 
     countEl.textContent = `${filtered.length} ${filtered.length === 1 ? "article" : "articles"}`;
 
-    grid.innerHTML = filtered
+    const featuredPost =
+      filtered.length > 0 && isBlogPostFeatured(filtered[0]) ? filtered[0] : null;
+    const gridPosts = featuredPost ? filtered.slice(1) : filtered;
+
+    if (featuredEl) {
+      if (featuredPost) {
+        featuredEl.innerHTML = `
+          <a href="${escapeHtml(getBlogPostPath(featuredPost.slug))}" class="blog-featured-card${featuredPost.festiveTheme ? " is-festive" : ""}">
+            <div class="blog-featured-media">
+              ${resolveCardMediaHtml(featuredPost, 0, "(max-width: 960px) 100vw, 58vw", [640, 1024, 1440], false)}
+            </div>
+            <div class="blog-featured-body">
+              <div class="meta-line">
+                <span class="blog-featured-label">Featured</span>
+                <span aria-hidden="true">&middot;</span>
+                <span>${escapeHtml(featuredPost.category)}</span>
+                <span aria-hidden="true">&middot;</span>
+                <span>${escapeHtml(featuredPost.readTime)}</span>
+              </div>
+              <h2 class="blog-featured-title">${escapeHtml(featuredPost.title)}</h2>
+              ${featuredPost.festiveTheme ? '<div class="article-festive-rule blog-featured-rule" aria-hidden="true"></div>' : ""}
+              <p class="editorial-card-text">${escapeHtml(featuredPost.excerpt)}</p>
+              <div class="blog-featured-footer">
+                <span class="meta-line">${escapeHtml(featuredPost.author)} &middot; ${escapeHtml(featuredPost.date)}</span>
+                <span class="blog-featured-cta">Read article &rarr;</span>
+              </div>
+            </div>
+          </a>`;
+      } else {
+        featuredEl.innerHTML = "";
+      }
+    }
+
+    grid.innerHTML = gridPosts
       .map(
-        (post, idx) => {
-          const slotPlacement = getBlogSlotPlacement(post.slug, post.heroImageSlot ?? 1);
-          const exactOverride = liveBlogImages.find((img) => img.placement === slotPlacement) ?? null;
-          const genericBlogImages = liveBlogImages.filter((img) => !img.placement?.includes(":slot-"));
-          const override =
-            exactOverride ??
-            (genericBlogImages.length > 0 ? genericBlogImages[idx % genericBlogImages.length] : null);
-          const safeOverride = override ? sanitizeExternalUrl(override.url) : "";
-          const mediaHtml = safeOverride
-            ? `<img src="${escapeHtml(safeOverride)}" alt="${escapeHtml(override?.altText || post.title)}" loading="lazy" decoding="async" data-fallback-key="${escapeHtml(post.imageKey)}" />`
-            : renderImageHtml(post.imageKey, {
-                sizes: "(max-width: 720px) 100vw, (max-width: 1080px) 50vw, 33vw",
-                widths: [480, 800, 1024],
-              });
-          return `
+        (post, idx) => `
           <a href="${escapeHtml(getBlogPostPath(post.slug))}" class="editorial-card">
             <div class="editorial-card-media">
-              ${mediaHtml}
+              ${resolveCardMediaHtml(post, idx + (featuredPost ? 1 : 0), "(max-width: 720px) 100vw, (max-width: 1080px) 50vw, 33vw", [480, 800, 1024], true)}
             </div>
             <div class="editorial-card-body">
               <div class="meta-line">
@@ -163,23 +210,24 @@ function renderBlogPage(): void {
                 ${escapeHtml(post.author)} &middot; ${escapeHtml(post.date)}
               </span>
             </div>
-          </a>`;
-        },
+          </a>`,
       )
       .join("");
 
-    grid.querySelectorAll<HTMLImageElement>("img[data-fallback-key]").forEach((img) => {
-      img.addEventListener("error", () => {
-        const key = img.dataset.fallbackKey;
-        if (key) {
-          img.removeAttribute("data-fallback-key");
-          img.src = getImage(key).baseUrl;
-        }
-      }, { once: true });
-    });
-
-    initImageFallbacks(grid);
-    initBlurUpImages(grid);
+    const containers: HTMLElement[] = featuredEl ? [featuredEl, grid] : [grid];
+    for (const container of containers) {
+      container.querySelectorAll<HTMLImageElement>("img[data-fallback-key]").forEach((img) => {
+        img.addEventListener("error", () => {
+          const key = img.dataset.fallbackKey;
+          if (key) {
+            img.removeAttribute("data-fallback-key");
+            img.src = getImage(key).baseUrl;
+          }
+        }, { once: true });
+      });
+      initImageFallbacks(container);
+      initBlurUpImages(container);
+    }
   };
 
   buttons.forEach((btn) => {

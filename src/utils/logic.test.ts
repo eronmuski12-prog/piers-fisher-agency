@@ -11,6 +11,13 @@ import {
 import { extraJobs, jobs } from "../data/jobs";
 import { blogPosts } from "../data/posts";
 import {
+  getBlogPostPath,
+  getBlogSlotPlacement,
+  isBlogPostFeatured,
+  renderRichInlineHtml,
+  sortBlogPostsWithFeatured,
+} from "./blog-format";
+import {
   adaptedTestimonials,
   createActivityGenerator,
   filterAndSortAdaptedTestimonials,
@@ -250,6 +257,7 @@ test("image library has 250+ distinct images across all 23 recruiting and biotec
     "conferences",
     "training",
     "biotech",
+    "christmas",
   ];
   assert.ok(totalImageCount >= 250, `expected >= 250 images, got ${totalImageCount}`);
   const allUrls = Object.values(imageLibrary).flat().map((a) => a.baseUrl);
@@ -656,4 +664,104 @@ test("adaptedTestimonials preserves all 31 entries, branding rules, negative rev
   assert.equal(newestFirst[0].order, 20); // December 2, 2026
 });
 
+test("new executive compensation blog post preserves exact metadata, 7 slots, clean URL, and safe markdown links", () => {
+  const slug = "us-executive-compensation-outlook-base-bonus-equity-shifts";
+  const post = blogPosts.find((p) => p.slug === slug);
+  assert.ok(post, "New blog post must exist in blogPosts");
+  assert.equal(post.title, "US Executive Compensation Outlook: Base, Bonus, and Equity Shifts");
+  assert.equal(post.category, "Compensation and Careers");
+  assert.equal(post.readTime, "5 minutes");
+  assert.equal(post.author, "Piers Fisher Agency");
+  assert.equal(post.date, "December 25, 2026");
+  assert.equal(post.dateIso, "2026-12-25");
+  assert.equal(post.status, "published");
+  assert.ok(post.excerpt.length < 160, `Excerpt must be < 160 chars, got ${post.excerpt.length}`);
+  assert.equal(getBlogPostPath(slug), `/blog/${slug}`);
+  assert.equal(post.imageSlots?.length, 7);
+  for (const s of post.imageSlots ?? []) {
+    assert.ok(s.alt.trim().length > 0, `Slot ${s.slot} must have alt text`);
+    assert.ok(getBlogSlotPlacement(slug, s.slot).length <= 120, `Slot ${s.slot} placement must fit Firestore rules`);
+  }
 
+  // Ensure zero literal [IMAGE SLOT n] markers anywhere in serialized post content
+  const serialized = JSON.stringify({
+    intro: post.intro,
+    sections: post.sections,
+    sources: post.sources,
+    sourceFootnote: post.sourceFootnote,
+  });
+  assert.equal(/\[IMAGE SLOT/i.test(serialized), false);
+
+  // Confirm inline markdown renderer escapes HTML, preserves bold, and adds target=_blank rel=noopener noreferrer
+  const html = renderRichInlineHtml(
+    'See [Equilar](https://www.equilar.com/reports/test.html) and **bold** <script>alert(1)</script> [IMAGE SLOT 3]',
+  );
+  assert.match(html, /target="_blank" rel="noopener noreferrer"/);
+  assert.match(html, /<strong>bold<\/strong>/);
+  assert.equal(html.includes("<script>"), false);
+  assert.equal(/\[IMAGE SLOT/i.test(html), false);
+
+  // Reject unsafe javascript: URLs
+  const blocked = renderRichInlineHtml("[bad](javascript:alert(1))");
+  assert.equal(blocked.includes("javascript:"), false);
+});
+
+test("christmas image category and Merry Christmas blog post meet all requirements", () => {
+  assert.ok(
+    imageLibrary.christmas.length >= 12,
+    `Expected >= 12 christmas images, got ${imageLibrary.christmas.length}`,
+  );
+  const xmasUrls = imageLibrary.christmas.map((img) => img.baseUrl);
+  assert.equal(new Set(xmasUrls).size, xmasUrls.length, "All christmas URLs must be unique");
+  for (const img of imageLibrary.christmas) {
+    assert.ok(
+      img.baseUrl.startsWith("https://images.unsplash.com/photo-") ||
+        img.baseUrl.startsWith("https://images.pexels.com/photos/"),
+      `Unexpected host for ${img.id}: ${img.baseUrl}`,
+    );
+    assert.ok(img.width > img.height, `${img.id} must be landscape`);
+    assert.ok(img.alt.trim().length > 0, `${img.id} must have descriptive alt text`);
+  }
+
+  const slug = "merry-christmas-from-piers-fisher-agency";
+  const post = blogPosts.find((p) => p.slug === slug);
+  assert.ok(post, "Merry Christmas post must exist in blogPosts");
+  assert.equal(post.title, "Merry Christmas from Piers Fisher Agency");
+  assert.equal(post.category, "Company News");
+  assert.equal(post.readTime, "2 minutes");
+  assert.equal(post.author, "Piers Fisher Agency");
+  assert.equal(post.date, "December 25, 2026");
+  assert.equal(post.dateIso, "2026-12-25");
+  assert.equal(post.status, "published");
+  assert.equal(post.featuredUntil, "2027-01-15");
+  assert.equal(post.festiveTheme, true);
+  assert.ok(post.excerpt.length < 160);
+  assert.equal(getBlogPostPath(slug), `/blog/${slug}`);
+  assert.equal(post.imageSlots?.length, 4);
+
+  const slotKeys = (post.imageSlots ?? []).map((s) => s.imageKey);
+  assert.equal(new Set(slotKeys).size, 4, "All 4 Christmas slots must use distinct photos");
+  for (const s of post.imageSlots ?? []) {
+    assert.equal(s.fallbackCategory, "christmas");
+    assert.ok(s.alt.trim().length > 0);
+    assert.ok(getBlogSlotPlacement(slug, s.slot).length <= 120);
+  }
+
+  const serialized = JSON.stringify(post);
+  assert.equal(/\[IMAGE SLOT/i.test(serialized), false);
+  assert.equal(/\[CALL TO ACTION BAND\]/i.test(serialized), false);
+
+  assert.deepEqual(
+    (post.ctaLinks ?? []).map((c) => c.href),
+    ["/jobs", "/contact"],
+  );
+
+  // Featured boundary check: featured on Dec 25 2026 and Jan 15 2027, regular on Jan 16 2027
+  assert.equal(isBlogPostFeatured(post, new Date("2026-12-25T12:00:00Z")), true);
+  assert.equal(isBlogPostFeatured(post, new Date("2027-01-15T23:59:59Z")), true);
+  assert.equal(isBlogPostFeatured(post, new Date("2027-01-16T00:00:00Z")), false);
+
+  const reversed = [...blogPosts].reverse();
+  const sortedActive = sortBlogPostsWithFeatured(reversed, new Date("2026-12-25T12:00:00Z"));
+  assert.equal(sortedActive[0].slug, slug);
+});

@@ -36,7 +36,8 @@ export type ImageCategory =
   | "mentoring"
   | "conferences"
   | "training"
-  | "biotech";
+  | "biotech"
+  | "christmas";
 
 export interface ImageAsset {
   readonly id: string;
@@ -509,7 +510,8 @@ export type BlogCategory =
   | "Compensation"
   | "Compensation and Careers"
   | "Hiring Strategy"
-  | "Career Advice";
+  | "Career Advice"
+  | "Company News";
 
 export interface BlogImageSlot {
   readonly slot: number;
@@ -557,6 +559,13 @@ export interface BlogPost {
   readonly ctaTitle?: string;
   readonly ctaBody?: string;
   readonly ctaLabel?: string;
+  readonly ctaLinks?: readonly {
+    readonly label: string;
+    readonly href: string;
+    readonly variant?: "gold" | "outline";
+  }[];
+  readonly featuredUntil?: string;
+  readonly festiveTheme?: boolean;
 }
 
 export interface FaqItem {

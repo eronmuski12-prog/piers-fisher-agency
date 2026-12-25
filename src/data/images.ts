@@ -37,8 +37,8 @@ function pexelsAsset(
 }
 
 /**
- * 290+ verified, direct remote photography URLs (Unsplash + Pexels)
- * grouped across 23 recruiting, executive search, biotech, and corporate categories.
+ * 300+ verified, direct remote photography URLs (Unsplash + Pexels)
+ * grouped across 24 recruiting, executive search, biotech, corporate, and seasonal categories.
  */
 export const imageLibrary: Record<ImageCategory, readonly ImageAsset[]> = {
   interviews: [
@@ -408,6 +408,24 @@ export const imageLibrary: Record<ImageCategory, readonly ImageAsset[]> = {
     unsplashAsset("bio-6", "1583912267550-d974311a9a6e", "Sterile laboratory reagent bottles organized on a research shelf", "biotech"),
     pexelsAsset("bio-7", "2280571", "Scientist holding a glass flask beside a microscope in a bright biotechnology laboratory", "biotech"),
     pexelsAsset("bio-8", "3735747", "Laboratory researcher inspecting a biological sample tube while wearing nitrile gloves", "biotech"),
+  ],
+  christmas: [
+    unsplashAsset("xmas-1", "1796109531933-5ed06b207e51", "Warm Christmas lights glowing in the city at dusk", "christmas"),
+    pexelsAsset("xmas-2", "7221225", "Colleagues sharing a holiday toast around a table", "christmas"),
+    unsplashAsset("xmas-3", "1473181488821-2d23949a045a", "Notebook and coffee on a desk ready for a fresh start", "christmas"),
+    unsplashAsset("xmas-4", "1638825183364-01e8b64b00e0", "Snow-dusted city skyline on a quiet winter evening", "christmas"),
+    unsplashAsset("xmas-5", "1700044877091-6bdcf7317688", "Snow falling softly over city buildings with warm lights at dusk", "christmas"),
+    unsplashAsset("xmas-6", "1642335911245-238e13dcabf2", "Decorated Christmas tree and evergreen garland beside a bright sunlit window", "christmas"),
+    unsplashAsset("xmas-7", "1794208043305-f8f50e05754d", "Glowing Christmas tree and wreath framing a wood-paneled fireplace", "christmas"),
+    unsplashAsset("xmas-8", "1631979263506-dc90d02c5558", "Warm festive interior with illuminated Christmas tree, candles, and greenery", "christmas"),
+    pexelsAsset("xmas-9", "6517998", "Friends and colleagues gathered around a warmly lit holiday dinner table", "christmas"),
+    unsplashAsset("xmas-10", "1512909006721-3d6018887383", "Hands holding a brown kraft wrapped holiday gift tied with twine", "christmas"),
+    unsplashAsset("xmas-11", "1513885535751-8b9238bd345a", "Wrapped red and kraft Christmas gifts tied with festive ribbon", "christmas"),
+    unsplashAsset("xmas-12", "1545048702-79362596cdc9", "Cozy wooden desk flat lay with pinecones, wrapped parcel, and evergreen sprigs", "christmas"),
+    unsplashAsset("xmas-13", "1542144145443-e64d1e186d4d", "Gold Christmas ornament on evergreen branches glowing with warm string lights", "christmas"),
+    unsplashAsset("xmas-14", "1765465428113-dea1e332e533", "Close-up of evergreen pine branches accented with red winter berries", "christmas"),
+    unsplashAsset("xmas-15", "1608934924298-88fe863ac23d", "Dark evergreen Christmas tree branches illuminated by warm bokeh lights", "christmas"),
+    unsplashAsset("xmas-16", "1797587442276-642bf9c6826d", "Illuminated Christmas tree glowing warmly through a window at evening", "christmas"),
   ],
 };
 
