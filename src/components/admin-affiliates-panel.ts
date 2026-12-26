@@ -696,7 +696,7 @@ export function bindAdminAffiliatesEvents(root: HTMLElement, ctx: PanelContext, 
     });
   });
 
-  // Approve application -> create affiliate account via Cloud Function
+  // Approve application -> create affiliate account (secondary Auth + Firestore)
   host.querySelectorAll<HTMLButtonElement>("[data-app-approve]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const app = pState.applications.find((a) => a.id === btn.dataset.appApprove);
@@ -1038,8 +1038,12 @@ export function bindAdminAffiliatesEvents(root: HTMLElement, ctx: PanelContext, 
     btn.addEventListener("click", async () => {
       const id = btn.dataset.annToggle ?? "";
       const active = btn.dataset.annActive === "1";
-      await toggleAffiliateAnnouncement(id, !active);
-      await refreshAndRerender();
+      try {
+        await toggleAffiliateAnnouncement(id, !active);
+        await refreshAndRerender();
+      } catch (err) {
+        ctx.onNotify("error", getReadableFirebaseError(err));
+      }
     });
   });
 

@@ -141,6 +141,45 @@ export const DEFAULT_AFFILIATE_DEALS: AffiliateDealsConfig = {
     "These terms are illustrative until confirmed in your signed Affiliate Recruiter Agreement. Payout schedules are processed outside the portal — never submit bank account or card details inside the platform.",
 };
 
+export interface AffiliatePageImage {
+  src: string;
+  alt: string;
+  width: number;
+  height: number;
+  positionClass?: "is-top" | "is-upper" | "is-center";
+}
+
+export const AFFILIATE_PAGE_IMAGES = {
+  hero: {
+    src: "/assets/aistudio/diverse-business-team-collaborating-in-a-bright-office-focusing-on-data-analysis-and-project-discussions-with-printed-documents-photo_364c4f1b.jpg",
+    alt: "Diverse recruiting team collaborating over a laptop and briefing documents",
+    width: 1245,
+    height: 700,
+    positionClass: "is-upper",
+  },
+  deals: {
+    src: "/assets/aistudio/two-businessmen-shaking-hands-after-260nw-2852336235_2_6fdd1ca9.jpg",
+    alt: "Business partners shaking hands alongside a smiling colleague after finalizing an agreement",
+    width: 389,
+    height: 256,
+    positionClass: "is-upper",
+  },
+  faq: {
+    src: "/assets/aistudio/two-business-men-in-suits-looking-at-a-laptop-free-photo_95d127c6.jpg",
+    alt: "Two suited executives reviewing candidate profiles on a laptop and clipboard",
+    width: 467,
+    height: 700,
+    positionClass: "is-top",
+  },
+  apply: {
+    src: "/assets/aistudio/male-hr-manager-female-applicant-260nw-4216921149_2_f734c264.jpg",
+    alt: "Smiling applicant shaking hands with a hiring manager across an office table",
+    width: 389,
+    height: 254,
+    positionClass: "is-upper",
+  },
+} as const satisfies Record<string, AffiliatePageImage>;
+
 export const AFFILIATE_STEPS = [
   {
     step: "01",
@@ -148,6 +187,13 @@ export const AFFILIATE_STEPS = [
     summary:
       "Share your recruiting background, focus industries, and regions through our confidential partner application.",
     imageCategory: "interviews" as const,
+    image: {
+      src: "/assets/aistudio/smiling-candidate-handshake-recruiter-office-260nw-2841805597_2_4252a1c6.jpg",
+      alt: "Smiling candidate shaking hands with a recruiter across an office desk",
+      width: 382,
+      height: 256,
+      positionClass: "is-upper",
+    } as AffiliatePageImage,
   },
   {
     step: "02",
@@ -155,6 +201,13 @@ export const AFFILIATE_STEPS = [
     summary:
       "Our partners review every submission individually. Approved affiliates receive an invitation account — there is no self sign-up.",
     imageCategory: "handshakes" as const,
+    image: {
+      src: "/assets/aistudio/close-view-job-interview-office-260nw-2396187623_2_a4efbf7d.jpg",
+      alt: "Two professionals shaking hands with an agreement document in hand",
+      width: 583,
+      height: 247,
+      positionClass: "is-center",
+    } as AffiliatePageImage,
   },
   {
     step: "03",
@@ -162,6 +215,13 @@ export const AFFILIATE_STEPS = [
     summary:
       "Submit consented candidate profiles or hiring-client leads directly through your private portal with timestamped duplicate protection.",
     imageCategory: "networkingEvents" as const,
+    image: {
+      src: "/assets/aistudio/multiethnic-businesspeople-shaking-hands-after-260nw-2753070577_2_6f950a52.jpg",
+      alt: "Two smiling businesspeople shaking hands in a bright modern office",
+      width: 389,
+      height: 259,
+      positionClass: "is-upper",
+    } as AffiliatePageImage,
   },
   {
     step: "04",
@@ -169,6 +229,13 @@ export const AFFILIATE_STEPS = [
     summary:
       "Track review milestones, placements, fee calculations, and monthly commission statements transparently from one dashboard.",
     imageCategory: "boardrooms" as const,
+    image: {
+      src: "/assets/aistudio/team-at-work-group-of-young-business-people-in-smart-casual-wear-working-together-in-creative-office-photo_6d9f23df.jpg",
+      alt: "Recruiting team reviewing laptop data and printed sales metrics",
+      width: 1052,
+      height: 700,
+      positionClass: "is-upper",
+    } as AffiliatePageImage,
   },
 ];
 
@@ -178,24 +245,52 @@ export const AFFILIATE_BENEFITS = [
     summary:
       "Collaborate on senior searches across financial services, private equity, technology, life sciences, and corporate legal.",
     imageCategory: "skylines" as const,
+    image: {
+      src: "/assets/aistudio/startup-business-team-holding-a-white-paper-over-face-free-photo_1cf1c50c.jpg",
+      alt: "Recruiting team gathered around a conference table holding blank sheets of paper",
+      width: 1050,
+      height: 700,
+      positionClass: "is-upper",
+    } as AffiliatePageImage,
   },
   {
     title: "Transparent Claim Timestamps",
     summary:
       "Every submitted candidate email or client introduction logs an immutable claim date so referral ownership stays clear.",
     imageCategory: "resumeReviews" as const,
+    image: {
+      src: "/assets/aistudio/hr-recruiters-interviewing-job-seeker-260nw-2522985411_2_c12e64e1.jpg",
+      alt: "Recruiter writing notes on an application log during an executive review",
+      width: 459,
+      height: 253,
+      positionClass: "is-center",
+    } as AffiliatePageImage,
   },
   {
     title: "Dedicated Partner Desk",
     summary:
       "Message our search directors inside your portal for briefing context, feedback on shortlists, and deal updates.",
     imageCategory: "offices" as const,
+    image: {
+      src: "/assets/aistudio/happy-female-recruiter-holds-resume-260nw-4207338437_2_6eb39202.jpg",
+      alt: "Smiling candidate shaking hands with a recruiter at a partner desk",
+      width: 389,
+      height: 252,
+      positionClass: "is-upper",
+    } as AffiliatePageImage,
   },
   {
     title: "Structured Earnings Ledger",
     summary:
       "Review pending, approved, and paid commissions with downloadable monthly statements and zero guesswork on splits.",
     imageCategory: "panelInterviews" as const,
+    image: {
+      src: "/assets/aistudio/hr-worker-implementing-diversity-recruitment-260nw-2647442677_2_9221c4e4.jpg",
+      alt: "Two recruiting partners discussing candidate metrics across a desk",
+      width: 390,
+      height: 259,
+      positionClass: "is-upper",
+    } as AffiliatePageImage,
   },
 ];
 
@@ -204,16 +299,37 @@ export const AFFILIATE_AUDIENCE = [
     title: "Independent Headhunters",
     summary: "Solo specialists with deep vertical networks who want access to higher-tier executive mandates.",
     imageCategory: "portraits" as const,
+    image: {
+      src: "/assets/aistudio/male-coworkers-exchange-ideas-about-company-growth-in-a-focused-setting-featuring-business-meeting-photo_69ac1980.jpg",
+      alt: "Two recruiting partners exchanging ideas during a meeting",
+      width: 1049,
+      height: 700,
+      positionClass: "is-upper",
+    } as AffiliatePageImage,
   },
   {
     title: "Boutique Search Firms",
     summary: "Regional agencies seeking cross-border co-recruiting partners across US and international hubs.",
     imageCategory: "teamCelebrations" as const,
+    image: {
+      src: "/assets/aistudio/headhunters-team-going-through-selection-260nw-2600671231_2_890877c6.jpg",
+      alt: "Two search firm partners reviewing candidate dossiers overlooking city towers",
+      width: 462,
+      height: 254,
+      positionClass: "is-upper",
+    } as AffiliatePageImage,
   },
   {
     title: "Industry Advisors & Talent Scouts",
     summary: "Former operators and executives who regularly connect high-caliber leaders with hiring boards.",
     imageCategory: "mentoring" as const,
+    image: {
+      src: "/assets/aistudio/recruitment-specialist-interviewing-young-professional-260nw-2799247547_2_b815156a.jpg",
+      alt: "Senior recruiting advisor conducting a structured candidate interview",
+      width: 389,
+      height: 258,
+      positionClass: "is-upper",
+    } as AffiliatePageImage,
   },
 ];
 
@@ -359,3 +475,121 @@ export function generateTemporaryPassword(length = 14): string {
   }
   return out.join("");
 }
+
+const AFFILIATE_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const VALID_AFFILIATE_TIERS: readonly AffiliateTier[] = ["Partner", "Senior Partner", "Preferred"];
+const VALID_AFFILIATE_STATUSES: readonly AffiliateAccount["status"][] = [
+  "active",
+  "suspended",
+  "removed",
+];
+
+export interface NewAffiliateInput {
+  name: string;
+  email: string;
+  company: string;
+  country?: string;
+  region?: string;
+  regions: readonly string[];
+  specialties: readonly string[];
+  tier: AffiliateTier;
+  temporaryPassword: string;
+  applicationId?: string;
+}
+
+export interface NormalizedNewAffiliateData {
+  name: string;
+  email: string;
+  company: string;
+  country?: string;
+  region?: string;
+  regions: string[];
+  specialties: string[];
+  tier: AffiliateTier;
+  status: "active";
+  mustChangePassword: true;
+  notificationPrefs: {
+    referralUpdates: true;
+    commissionUpdates: true;
+    announcements: true;
+    messages: true;
+  };
+  applicationId?: string;
+}
+
+function sanitizeStringList(list: readonly string[], maxItems = 25, maxLen = 120): string[] {
+  return list
+    .map((item) => (typeof item === "string" ? item.trim().slice(0, maxLen) : ""))
+    .filter(Boolean)
+    .slice(0, maxItems);
+}
+
+export function isValidAffiliateTierValue(value: unknown): value is AffiliateTier {
+  return typeof value === "string" && (VALID_AFFILIATE_TIERS as readonly string[]).includes(value);
+}
+
+export function isValidAffiliateStatusValue(value: unknown): value is AffiliateAccount["status"] {
+  return (
+    typeof value === "string" && (VALID_AFFILIATE_STATUSES as readonly string[]).includes(value)
+  );
+}
+
+/**
+ * Validates and normalizes affiliate creation fields to match firestore.rules
+ * (isValidAffiliateAccount) before provisioning the Auth user and Firestore doc.
+ */
+export function normalizeNewAffiliateInput(input: NewAffiliateInput): {
+  ok: true;
+  data: NormalizedNewAffiliateData;
+  temporaryPassword: string;
+} | {
+  ok: false;
+  error: string;
+} {
+  const name = (input.name ?? "").trim().slice(0, 160);
+  const email = (input.email ?? "").trim().toLowerCase().slice(0, 200);
+  const company = (input.company ?? "").trim().slice(0, 200) || "Independent";
+  const country = (input.country ?? "").trim().slice(0, 120);
+  const region = (input.region ?? "").trim().slice(0, 160);
+  const applicationId = (input.applicationId ?? "").trim().slice(0, 128);
+  const temporaryPassword = typeof input.temporaryPassword === "string" ? input.temporaryPassword : "";
+
+  if (name.length < 2) {
+    return { ok: false, error: "Name must be at least 2 characters." };
+  }
+  if (email.length < 5 || !AFFILIATE_EMAIL_RE.test(email)) {
+    return { ok: false, error: "A valid email address is required." };
+  }
+  if (!isValidAffiliateTierValue(input.tier)) {
+    return { ok: false, error: "Tier must be Partner, Senior Partner, or Preferred." };
+  }
+  if (temporaryPassword.length < 10 || temporaryPassword.length > 128) {
+    return {
+      ok: false,
+      error: "Temporary password must be between 10 and 128 characters.",
+    };
+  }
+
+  const data: NormalizedNewAffiliateData = {
+    name,
+    email,
+    company,
+    ...(country ? { country } : {}),
+    ...(region ? { region } : {}),
+    regions: sanitizeStringList(Array.isArray(input.regions) ? input.regions : []),
+    specialties: sanitizeStringList(Array.isArray(input.specialties) ? input.specialties : []),
+    tier: input.tier,
+    status: "active",
+    mustChangePassword: true,
+    notificationPrefs: {
+      referralUpdates: true,
+      commissionUpdates: true,
+      announcements: true,
+      messages: true,
+    },
+    ...(applicationId ? { applicationId } : {}),
+  };
+
+  return { ok: true, data, temporaryPassword };
+}
+

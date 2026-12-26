@@ -6,6 +6,7 @@ import {
   detectDuplicateReferral,
   generateAffiliateRef,
   generateTemporaryPassword,
+  normalizeNewAffiliateInput,
   resolveAffiliateRates,
 } from "../data/affiliates";
 
@@ -92,6 +93,78 @@ describe("Affiliate Recruiter Portal helpers", () => {
     assert.match(pwd, /[a-z]/);
     assert.match(pwd, /[2-9]/);
   });
+
+  it("normalizes and validates new affiliate account payloads to match firestore.rules", () => {
+    const valid = normalizeNewAffiliateInput({
+      name: "  Jordan Blake  ",
+      email: "  JORDAN.BLAKE@PartnerFirm.com ",
+      company: "   ",
+      country: " United States ",
+      region: " New York ",
+      regions: [" US ", "", "Europe"],
+      specialties: [" Executive Search ", "Private Equity"],
+      tier: "Senior Partner",
+      temporaryPassword: "TempPassword1!",
+      applicationId: " app-123 ",
+    });
+    assert.equal(valid.ok, true);
+    if (valid.ok) {
+      assert.equal(valid.data.name, "Jordan Blake");
+      assert.equal(valid.data.email, "jordan.blake@partnerfirm.com");
+      assert.equal(valid.data.company, "Independent");
+      assert.equal(valid.data.country, "United States");
+      assert.equal(valid.data.region, "New York");
+      assert.deepEqual(valid.data.regions, ["US", "Europe"]);
+      assert.deepEqual(valid.data.specialties, ["Executive Search", "Private Equity"]);
+      assert.equal(valid.data.tier, "Senior Partner");
+      assert.equal(valid.data.status, "active");
+      assert.equal(valid.data.mustChangePassword, true);
+      assert.equal(valid.data.applicationId, "app-123");
+      assert.deepEqual(valid.data.notificationPrefs, {
+        referralUpdates: true,
+        commissionUpdates: true,
+        announcements: true,
+        messages: true,
+      });
+    }
+
+    assert.equal(
+      normalizeNewAffiliateInput({
+        name: "A",
+        email: "valid@example.com",
+        company: "Acme",
+        regions: [],
+        specialties: [],
+        tier: "Partner",
+        temporaryPassword: "TempPassword1!",
+      }).ok,
+      false,
+    );
+    assert.equal(
+      normalizeNewAffiliateInput({
+        name: "Jordan Blake",
+        email: "not-an-email",
+        company: "Acme",
+        regions: [],
+        specialties: [],
+        tier: "Partner",
+        temporaryPassword: "TempPassword1!",
+      }).ok,
+      false,
+    );
+    assert.equal(
+      normalizeNewAffiliateInput({
+        name: "Jordan Blake",
+        email: "valid@example.com",
+        company: "Acme",
+        regions: [],
+        specialties: [],
+        tier: "Partner",
+        temporaryPassword: "short",
+      }).ok,
+      false,
+    );
+  });
 });
 
 import fs from "node:fs";
@@ -124,12 +197,23 @@ describe("Affiliate & Admin login isolation and security rules", () => {
     assert.equal(src.includes("listAffiliateAccounts"), false);
   });
 
-  it("affiliate-service.ts exports the exact non-affiliate error message", () => {
+  it("affiliate-service.ts exports the exact non-affiliate error message and does not rely on Cloud Functions", () => {
     const src = read("src/lib/affiliate-service.ts");
     assert.match(
       src,
       /This is the affiliate login\. This account is not an affiliate account\./,
     );
+    assert.equal(src.includes("httpsCallable"), false);
+    assert.equal(src.includes("adminCreateAffiliate"), false);
+  });
+
+  it("firestore-service.ts does not rely on Cloud Functions for team or job operations", () => {
+    const src = read("src/lib/firestore-service.ts");
+    assert.equal(src.includes("httpsCallable"), false);
+    assert.equal(src.includes("firebase/functions"), false);
+    assert.match(src, /withSecondaryAuthUser/);
+    assert.match(src, /affiliateEligible: Boolean\(raw\.affiliateEligible\)/);
+    assert.match(src, /MAX_SALARY_VALUE = 50_000_000/);
   });
 
   it("admin.html, affiliates-login.html, and affiliates-dashboard.html are noindex and excluded from sitemap.xml", () => {

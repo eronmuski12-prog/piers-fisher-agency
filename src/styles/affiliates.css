@@ -120,6 +120,30 @@
   display: block;
 }
 
+.aff-hero-media.is-top,
+.aff-card-media img.is-top,
+.aff-deal-visual img.is-top,
+.aff-faq-media img.is-top,
+.aff-apply-aside img.is-top {
+  object-position: center top;
+}
+
+.aff-hero-media.is-upper,
+.aff-card-media img.is-upper,
+.aff-deal-visual img.is-upper,
+.aff-faq-media img.is-upper,
+.aff-apply-aside img.is-upper {
+  object-position: center 20%;
+}
+
+.aff-hero-media.is-center,
+.aff-card-media img.is-center,
+.aff-deal-visual img.is-center,
+.aff-faq-media img.is-center,
+.aff-apply-aside img.is-center {
+  object-position: center center;
+}
+
 .aff-step-num {
   position: absolute;
   top: 0.85rem;

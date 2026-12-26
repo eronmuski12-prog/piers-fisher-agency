@@ -59,6 +59,15 @@ export const imageLibrary: Record<ImageCategory, readonly ImageAsset[]> = {
     pexelsAsset("int-15", "5668858", "Structured legal and leadership interview over desk notes", "interviews"),
     pexelsAsset("int-16", "5668859", "Senior advisor concluding a finalist interview with a handshake", "interviews"),
     unsplashAsset("int-17", "1543269664-7eef42226a21", "Two professionals exchanging ideas in a relaxed lounge interview", "interviews"),
+    {
+      id: "int-18",
+      baseUrl: "/assets/aistudio/headhunting-personnel-recruiting-bored-black-260nw-2556063165_2_182d5f01.jpg",
+      alt: "Candidate waiting with application documents ahead of an interview",
+      width: 461,
+      height: 258,
+      aspectRatio: "16 / 9",
+      category: "interviews",
+    },
   ],
   handshakes: [
     unsplashAsset("hs-1", "1521791136064-7986c2920216", "Executive recruiter and finalist shaking hands after an offer acceptance", "handshakes"),
@@ -108,7 +117,15 @@ export const imageLibrary: Record<ImageCategory, readonly ImageAsset[]> = {
     unsplashAsset("vid-13", "1543269664-56d93c1b41a6", "Smiling executive joining a live client alignment call", "videoCalls"),
   ],
   resumeReviews: [
-    unsplashAsset("res-1", "1586281380349-632531db7ed4", "Executive resume and structured evaluation notes on a timber desk", "resumeReviews"),
+    {
+      id: "res-1",
+      baseUrl: "/assets/aistudio/close-human-resources-manager-hands-260nw-4205578707_2_f68c90d8.jpg",
+      alt: "Close-up of a recruiter reviewing a candidate resume with a pen",
+      width: 389,
+      height: 252,
+      aspectRatio: "3 / 2",
+      category: "resumeReviews",
+    },
     unsplashAsset("res-2", "1454165804606-c3d57bc86b40", "Hands reviewing compensation models and candidate dossiers", "resumeReviews"),
     unsplashAsset("res-3", "1554224155-6726b3ff858f", "Detailed financial leadership evaluation and scorecard review", "resumeReviews"),
     unsplashAsset("res-4", "1460925895917-afdab827c52f", "Talent analyst comparing US executive compensation trends", "resumeReviews"),
@@ -172,7 +189,15 @@ export const imageLibrary: Record<ImageCategory, readonly ImageAsset[]> = {
     unsplashAsset("sky-2", "1494522855154-9297ac14b55f", "Chicago downtown skyline illuminated along the river at dusk", "skylines"),
     unsplashAsset("sky-3", "1501594907352-04cda38ebc29", "San Francisco Golden Gate Bridge and Bay Area hub", "skylines"),
     unsplashAsset("sky-4", "1486406146926-c627a92ad1ab", "Glass corporate headquarters towers seen from street level", "skylines"),
-    unsplashAsset("sky-5", "1486325212027-8081e485255e", "Boston financial district skyscraper facade in morning light", "skylines"),
+    {
+      id: "sky-5",
+      baseUrl: "/assets/aistudio/headhunters-team-going-through-selection-260nw-2600671231_2_890877c6.jpg",
+      alt: "Search partners reviewing documents beside floor-to-ceiling windows overlooking city towers",
+      width: 462,
+      height: 254,
+      aspectRatio: "16 / 9",
+      category: "skylines",
+    },
     unsplashAsset("sky-6", "1480714378408-67cf0d13bc1b", "Twilight skyline reflecting across downtown corporate towers", "skylines"),
     unsplashAsset("sky-7", "1449824913935-59a10b8d2000", "City avenue lined with towering commercial offices", "skylines"),
     unsplashAsset("sky-8", "1534430480872-3498386e7856", "Lower Manhattan financial skyline over the East River", "skylines"),
@@ -263,7 +288,15 @@ export const imageLibrary: Record<ImageCategory, readonly ImageAsset[]> = {
     pexelsAsset("cel-13", "3184431", "Close-up of team hands united in commitment", "teamCelebrations"),
   ],
   portraits: [
-    unsplashAsset("por-1", "1560250097-0b93528c311a", "Portrait of a senior executive director", "portraits", true),
+    {
+      id: "por-1",
+      baseUrl: "/assets/aistudio/male-coworkers-exchange-ideas-about-company-growth-in-a-focused-setting-featuring-business-meeting-photo_69ac1980.jpg",
+      alt: "Two recruiting partners exchanging ideas during a meeting",
+      width: 1049,
+      height: 700,
+      aspectRatio: "3 / 2",
+      category: "portraits",
+    },
     unsplashAsset("por-2", "1573497019940-1c28c88b4f3e", "Portrait of a senior executive search partner", "portraits", true),
     unsplashAsset("por-3", "1519085360753-af0119f7cbe7", "Portrait of a corporate director in a tailored suit", "portraits", true),
     unsplashAsset("por-4", "1580489944761-15a19d654956", "Portrait of a smiling technology executive", "portraits", true),
@@ -639,6 +672,7 @@ export const heroSlides: readonly HeroSlideData[] = [
   { imageKey: "sky-16", caption: "Manhattan twilight skyline", location: "New York, NY", eyebrow: "New York · Chicago · Boston · San Francisco" },
   { imageKey: "res-11", caption: "Shortlist benchmark review", location: "Chicago, IL", eyebrow: "Data-Backed Search Rigor" },
   { imageKey: "lap-2", caption: "Executive dossier preparation", location: "San Francisco, CA", eyebrow: "High-Touch Representation" },
+  { imageKey: "int-18", caption: "Candidate interview lounge", location: "Chicago, IL", eyebrow: "Nationwide US Talent Reach" },
 ];
 
 export function shuffleItems<T>(items: readonly T[]): T[] {

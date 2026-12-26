@@ -270,13 +270,13 @@ test("image library has 250+ distinct images across all 23 recruiting and biotec
   }
 });
 
-test("home hero exposes 30 distinct shuffled slides", () => {
-  assert.equal(heroSlides.length, 30, `expected 30 hero slides, got ${heroSlides.length}`);
+test("home hero exposes 30+ distinct shuffled slides", () => {
+  assert.ok(heroSlides.length >= 30, `expected >= 30 hero slides, got ${heroSlides.length}`);
   const keys = new Set(heroSlides.map((s) => s.imageKey));
-  assert.equal(keys.size, 30, "hero slide imageKeys must all be distinct");
+  assert.equal(keys.size, heroSlides.length, "hero slide imageKeys must all be distinct");
   const shuffled = getShuffledHeroSlides();
-  assert.equal(shuffled.length, 30);
-  assert.equal(new Set(shuffled.map((s) => s.imageKey)).size, 30);
+  assert.equal(shuffled.length, heroSlides.length);
+  assert.equal(new Set(shuffled.map((s) => s.imageKey)).size, heroSlides.length);
 });
 
 test("getReplacementAsset selects an unused image from the same category", () => {

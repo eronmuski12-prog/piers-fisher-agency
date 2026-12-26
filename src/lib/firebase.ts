@@ -1,5 +1,13 @@
-import { initializeApp, type FirebaseApp } from "firebase/app";
-import { getAuth, type Auth } from "firebase/auth";
+import { deleteApp, initializeApp, type FirebaseApp } from "firebase/app";
+import {
+  createUserWithEmailAndPassword,
+  deleteUser,
+  getAuth,
+  inMemoryPersistence,
+  initializeAuth,
+  signOut,
+  type Auth,
+} from "firebase/auth";
 import {
   doc,
   getDocFromServer,
@@ -75,6 +83,47 @@ export const auth = authInstance;
 export const db = dbInstance;
 export const storage = storageInstance;
 export const functions = functionsInstance;
+
+/**
+ * Provisions a new Firebase Email/Password account using a temporary,
+ * in-memory secondary Firebase App so the currently signed-in owner/admin
+ * session is never disturbed. If onCreated throws, the newly created Auth
+ * user is deleted before cleaning up the secondary app instance.
+ */
+export async function withSecondaryAuthUser<T>(
+  email: string,
+  password: string,
+  onCreated: (uid: string) => Promise<T>,
+): Promise<T> {
+  if (!isFirebaseConfigured) {
+    throw new Error("Service is temporarily unavailable. Please try again shortly.");
+  }
+  const appName = `affiliate-provision-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const secondaryApp = initializeApp(firebaseConfig, appName);
+  let secondaryAuth: Auth;
+  try {
+    secondaryAuth = initializeAuth(secondaryApp, { persistence: inMemoryPersistence });
+  } catch {
+    secondaryAuth = getAuth(secondaryApp);
+  }
+  let createdUser: import("firebase/auth").User | null = null;
+  let onCreatedSucceeded = false;
+  try {
+    const cred = await createUserWithEmailAndPassword(secondaryAuth, email, password);
+    createdUser = cred.user;
+    const result = await onCreated(cred.user.uid);
+    onCreatedSucceeded = true;
+    return result;
+  } catch (err) {
+    if (createdUser && !onCreatedSucceeded) {
+      await deleteUser(createdUser).catch(() => undefined);
+    }
+    throw err;
+  } finally {
+    await signOut(secondaryAuth).catch(() => undefined);
+    await deleteApp(secondaryApp).catch(() => undefined);
+  }
+}
 
 export const DEFAULT_SITE_CONTENT_DOC_ID = "main";
 
@@ -200,6 +249,8 @@ export function getReadableFirebaseError(error: unknown): string {
       return "Unable to reach the server right now. Check your internet connection and try again.";
     case "auth/operation-not-allowed":
       return "Email/Password sign-in is not enabled in Firebase Authentication yet.";
+    case "auth/email-already-in-use":
+      return "An account with this email address already exists. Use a different email or manage the existing account in Firebase Authentication.";
     case "auth/invalid-credential":
     case "auth/wrong-password":
     case "auth/user-not-found":
@@ -215,7 +266,7 @@ export function getReadableFirebaseError(error: unknown): string {
     case "auth/weak-password":
       return "Choose a stronger password (at least 10 characters).";
     case "storage/unauthorized":
-      return "Upload was blocked by storage rules. Check that your file matches the allowed type and is 5 MB or smaller.";
+      return "Upload was blocked by storage rules. Check that your file matches the allowed type and size (5 MB max), and that your account has Storage upload permissions.";
     case "storage/canceled":
       return "Upload was canceled.";
     case "storage/quota-exceeded":

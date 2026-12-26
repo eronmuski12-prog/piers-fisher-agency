@@ -31,7 +31,6 @@ import {
   updatePassword,
   type User,
 } from "firebase/auth";
-import { httpsCallable } from "firebase/functions";
 import { DEFAULT_SITE_CONTENT } from "../data/site-defaults";
 import { extraJobs, generateJobSlug, getJobSlug, jobs as localSeedJobs } from "../data/jobs";
 import { liveActivityItems, REVIEW_TEXT_MAX } from "../data/reviews";
@@ -74,11 +73,11 @@ import {
   auth,
   db,
   DEFAULT_SITE_CONTENT_DOC_ID,
-  functions,
   handleFirestoreError,
   isFirebaseConfigured,
   OperationType,
   storage,
+  withSecondaryAuthUser,
 } from "./firebase";
 
 const JOBS_COL = "jobs";
@@ -132,6 +131,36 @@ export const SITE_IMAGE_PLACEMENTS: readonly string[] = [
 ];
 
 const VALID_JOB_STATUSES = new Set<JobStatus>(["draft", "open", "filled", "on_hold", "closed"]);
+const VALID_JOB_INDUSTRIES = new Set<Job["industry"]>([
+  "Financial Services",
+  "Technology",
+  "Healthcare & Life Sciences",
+  "Legal & Compliance",
+  "Architecture & Engineering",
+  "Consumer & Retail",
+  "Private Equity",
+  "Life Sciences and Biotech",
+  "Biotech and Biopharma",
+]);
+const VALID_JOB_TYPES = new Set<Job["type"]>([
+  "Executive Search",
+  "Permanent",
+  "Contract",
+  "Advisory",
+]);
+const VALID_WORK_MODES = new Set<Job["workMode"]>([
+  "On-site",
+  "Hybrid",
+  "Remote",
+  "Remote, with regular travel required",
+]);
+const VALID_JOB_URGENCIES = new Set<NonNullable<Job["urgency"]>>([
+  "Standard",
+  "Urgent",
+  "Critical",
+]);
+const MAX_SALARY_VALUE = 50_000_000;
+const ADMIN_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const VALID_SITE_IMAGE_CATS = new Set<SiteImageCategory>(SITE_IMAGE_CATEGORIES);
 
 /**
@@ -202,9 +231,15 @@ function clampParseWarnings(value: unknown): JobParseWarning[] {
 }
 
 export function normalizeJobDoc(id: string, raw: Partial<Job>): Job {
-  const company = (raw.companyName || raw.company || "Confidential Client").trim();
-  const salaryMin = typeof raw.salaryMin === "number" && Number.isFinite(raw.salaryMin) ? Math.max(0, raw.salaryMin) : 0;
-  const salaryMax = typeof raw.salaryMax === "number" && Number.isFinite(raw.salaryMax) ? Math.max(0, raw.salaryMax) : salaryMin;
+  const company = clampStr(raw.companyName || raw.company || "", 200) || "Confidential Client";
+  const salaryMin =
+    typeof raw.salaryMin === "number" && Number.isFinite(raw.salaryMin)
+      ? Math.min(MAX_SALARY_VALUE, Math.max(0, raw.salaryMin))
+      : 0;
+  const salaryMax =
+    typeof raw.salaryMax === "number" && Number.isFinite(raw.salaryMax)
+      ? Math.min(MAX_SALARY_VALUE, Math.max(0, raw.salaryMax))
+      : salaryMin;
   const salaryUnit = raw.salaryUnit === "hour" ? "hour" : "year";
   const currency = clampStr(raw.salaryCurrency || "USD", 12) || "USD";
   const sym = currency === "EUR" ? "€" : currency === "GBP" ? "£" : "$";
@@ -224,27 +259,42 @@ export function normalizeJobDoc(id: string, raw: Partial<Job>): Job {
 
   const rawStatus = raw.status as JobStatus | undefined;
   const status: JobStatus = rawStatus && VALID_JOB_STATUSES.has(rawStatus) ? rawStatus : "open";
-  const title = clampStr(raw.title || "Untitled Role", 200);
-  const salaryLabel = clampStr(raw.salaryDisplay || raw.salaryLabel || defaultSalaryLabel, 160);
-  const slug = clampStr(raw.slug || "", 200) || generateJobSlug(title, company);
+  const industry: Job["industry"] =
+    raw.industry && VALID_JOB_INDUSTRIES.has(raw.industry) ? raw.industry : "Financial Services";
+  const type: Job["type"] = raw.type && VALID_JOB_TYPES.has(raw.type) ? raw.type : "Executive Search";
+  const workMode: Job["workMode"] =
+    raw.workMode && VALID_WORK_MODES.has(raw.workMode) ? raw.workMode : "Remote";
+  const urgency: NonNullable<Job["urgency"]> =
+    raw.urgency && VALID_JOB_URGENCIES.has(raw.urgency) ? raw.urgency : "Standard";
+  const title = clampStr(raw.title ?? "", 200) || "Untitled Role";
+  const location = clampStr(raw.location ?? "", 200) || "Remote (US)";
+  const salaryLabel = clampStr(raw.salaryDisplay || raw.salaryLabel || "", 160) || defaultSalaryLabel;
+  const rawPosted = clampStr(raw.postedDate ?? "", 40);
+  const postedDate = rawPosted.length >= 4 ? rawPosted : new Date().toISOString().slice(0, 10);
+  const slug = clampStr(raw.slug ?? "", 200) || generateJobSlug(title, company);
+  const hasAffRate =
+    typeof raw.affiliateCommissionRate === "number" && Number.isFinite(raw.affiliateCommissionRate);
+  const affiliateCommissionRate = hasAffRate
+    ? Math.min(100, Math.max(0, raw.affiliateCommissionRate as number))
+    : undefined;
 
   return {
     id,
     slug,
     title,
-    company: clampStr(company, 200),
-    companyName: clampStr(company, 200),
+    company,
+    companyName: company,
     companyOverview: clampStr(raw.companyOverview ?? "", 5000),
     companyLogoUrl: clampStr(raw.companyLogoUrl ?? "", 600),
     companyLogoStoragePath: clampStr(raw.companyLogoStoragePath ?? "", 400),
-    industry: raw.industry ?? "Financial Services",
-    location: clampStr(raw.location || "Remote (US)", 200),
+    industry,
+    location,
     locationNote: clampStr(raw.locationNote ?? "", 300),
     region: raw.region === "International" ? "International" : "US",
-    type: raw.type ?? "Executive Search",
-    employmentType: clampStr(raw.employmentType ?? raw.type ?? "Full-time", 100),
+    type,
+    employmentType: clampStr(raw.employmentType ?? type ?? "Full-time", 100),
     employmentNote: clampStr(raw.employmentNote ?? "", 200),
-    workMode: raw.workMode ?? "Remote",
+    workMode,
     salaryMin,
     salaryMax,
     salaryCurrency: currency,
@@ -252,9 +302,9 @@ export function normalizeJobDoc(id: string, raw: Partial<Job>): Job {
     salaryNote: clampStr(raw.salaryNote ?? "", 300),
     salaryLabel,
     salaryDisplay: clampStr(raw.salaryDisplay || salaryLabel, 160),
-    postedDate: clampStr(raw.postedDate || new Date().toISOString().slice(0, 10), 40),
+    postedDate,
     applicationDeadline: clampStr(raw.applicationDeadline ?? "", 40),
-    urgency: raw.urgency ?? "Standard",
+    urgency,
     status,
     filledAt: raw.filledAt ? toEpochMs(raw.filledAt, 0) || null : null,
     filledNote: clampStr(raw.filledNote ?? "", 600),
@@ -275,6 +325,9 @@ export function normalizeJobDoc(id: string, raw: Partial<Job>): Job {
     competenciesExpected: clampStrList(raw.competenciesExpected, 60),
     additionalSections: clampAdditionalSections(raw.additionalSections),
     sample: Boolean(raw.sample),
+    affiliateEligible: Boolean(raw.affiliateEligible),
+    ...(affiliateCommissionRate !== undefined ? { affiliateCommissionRate } : {}),
+    affiliateCommissionNote: clampStr(raw.affiliateCommissionNote ?? "", 300),
     createdAt: toEpochMs(raw.createdAt),
     updatedAt: toEpochMs(raw.updatedAt),
   };
@@ -289,15 +342,18 @@ function toFirestoreJobPayload(
     updatedAt: _u,
     filledAt,
     archivedAt,
+    affiliateCommissionRate,
     ...rest
   } = normalized;
-  return {
+  const payload: Record<string, unknown> = {
     ...rest,
     slug: clampStr(normalized.slug || getJobSlug(normalized), 200),
     salaryDisplay: clampStr(normalized.salaryDisplay || normalized.salaryLabel, 160),
     locationNote: clampStr(normalized.locationNote ?? "", 300),
     employmentNote: clampStr(normalized.employmentNote ?? "", 200),
     additionalSections: clampAdditionalSections(normalized.additionalSections),
+    affiliateEligible: Boolean(normalized.affiliateEligible),
+    affiliateCommissionNote: clampStr(normalized.affiliateCommissionNote ?? "", 300),
     filledAt:
       normalized.status === "filled"
         ? filledAt
@@ -313,6 +369,10 @@ function toFirestoreJobPayload(
         : serverTimestamp()
       : null,
   };
+  if (typeof affiliateCommissionRate === "number" && Number.isFinite(affiliateCommissionRate)) {
+    payload.affiliateCommissionRate = Math.min(100, Math.max(0, affiliateCommissionRate));
+  }
+  return payload;
 }
 
 async function withFirestoreRetry<T>(
@@ -417,48 +477,96 @@ export async function createTeamMemberFn(params: {
   role: AdminRole;
   temporaryPassword: string;
 }): Promise<{ uid: string; name: string; email: string; role: AdminRole; active: boolean }> {
-  if (!functions) {
-    throw new Error("Team management service is unavailable.");
+  if (!db || !auth) {
+    throw new Error("Service is temporarily unavailable. Please try again shortly.");
   }
-  const fn = httpsCallable<typeof params, { uid: string; name: string; email: string; role: AdminRole; active: boolean }>(
-    functions,
-    "adminCreateTeamMember",
-  );
-  const res = await fn(params);
-  return res.data;
+  const firestore = db;
+  const callerUid = auth.currentUser?.uid ?? "";
+  if (!callerUid) {
+    throw new Error("Please sign in again to continue.");
+  }
+  const name = clampStr(params.name, 160);
+  const email = clampStr(params.email, 200).toLowerCase();
+  const role: AdminRole = params.role === "owner" ? "owner" : "member";
+  const temporaryPassword = typeof params.temporaryPassword === "string" ? params.temporaryPassword : "";
+
+  if (!name) {
+    throw new Error("Name is required.");
+  }
+  if (email.length < 5 || !ADMIN_EMAIL_RE.test(email)) {
+    throw new Error("Please enter a valid email address.");
+  }
+  if (temporaryPassword.length < 10 || temporaryPassword.length > 128) {
+    throw new Error("Temporary password must be between 10 and 128 characters.");
+  }
+
+  const uid = await withSecondaryAuthUser(email, temporaryPassword, async (createdUid) => {
+    try {
+      await setDoc(doc(firestore, ADMINS_COL, createdUid), {
+        name,
+        email,
+        role,
+        active: true,
+        createdAt: serverTimestamp(),
+        createdBy: callerUid,
+        lastLoginAt: null,
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `${ADMINS_COL}/${createdUid}`);
+    }
+    return createdUid;
+  });
+
+  return { uid, name, email, role, active: true };
 }
 
 export async function setTeamMemberRoleFn(uid: string, role: AdminRole): Promise<void> {
-  if (!functions) {
-    throw new Error("Team management service is unavailable.");
+  if (!db || !auth) {
+    throw new Error("Service is temporarily unavailable. Please try again shortly.");
   }
-  const fn = httpsCallable<{ uid: string; role: AdminRole }, { uid: string; role: AdminRole }>(
-    functions,
-    "adminSetTeamMemberRole",
-  );
-  await fn({ uid, role });
+  const targetUid = clampStr(uid, 128);
+  if (!targetUid) throw new Error("Team member ID is required.");
+  const nextRole: AdminRole = role === "owner" ? "owner" : "member";
+  if (auth.currentUser?.uid === targetUid && nextRole !== "owner") {
+    throw new Error("You cannot remove owner access from your own account.");
+  }
+  try {
+    await updateDoc(doc(db, ADMINS_COL, targetUid), { role: nextRole });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `${ADMINS_COL}/${targetUid}`);
+  }
 }
 
 export async function setTeamMemberActiveFn(uid: string, active: boolean): Promise<void> {
-  if (!functions) {
-    throw new Error("Team management service is unavailable.");
+  if (!db || !auth) {
+    throw new Error("Service is temporarily unavailable. Please try again shortly.");
   }
-  const fn = httpsCallable<{ uid: string; active: boolean }, { uid: string; active: boolean }>(
-    functions,
-    "adminSetTeamMemberActive",
-  );
-  await fn({ uid, active });
+  const targetUid = clampStr(uid, 128);
+  if (!targetUid) throw new Error("Team member ID is required.");
+  if (auth.currentUser?.uid === targetUid && !active) {
+    throw new Error("You cannot deactivate your own account.");
+  }
+  try {
+    await updateDoc(doc(db, ADMINS_COL, targetUid), { active: Boolean(active) });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `${ADMINS_COL}/${targetUid}`);
+  }
 }
 
 export async function removeTeamMemberFn(uid: string): Promise<void> {
-  if (!functions) {
-    throw new Error("Team management service is unavailable.");
+  if (!db || !auth) {
+    throw new Error("Service is temporarily unavailable. Please try again shortly.");
   }
-  const fn = httpsCallable<{ uid: string }, { uid: string; removed: boolean }>(
-    functions,
-    "adminRemoveTeamMember",
-  );
-  await fn({ uid });
+  const targetUid = clampStr(uid, 128);
+  if (!targetUid) throw new Error("Team member ID is required.");
+  if (auth.currentUser?.uid === targetUid) {
+    throw new Error("You cannot remove your own account.");
+  }
+  try {
+    await deleteDoc(doc(db, ADMINS_COL, targetUid));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `${ADMINS_COL}/${targetUid}`);
+  }
 }
 
 export async function sendTeamPasswordReset(email: string): Promise<void> {
@@ -2282,6 +2390,10 @@ export async function addAdminReviewDoc(input: {
   }
   const name = clampStr(input.name, 120);
   const displayName = clampStr(input.displayName || name, 120);
+  const cleanText = clampStr(input.text, REVIEW_TEXT_MAX);
+  if (cleanText.length < 10) {
+    throw new Error("Review text must be at least 10 characters.");
+  }
   const dateLabel =
     clampStr(input.date ?? "", 40) ||
     new Date().toLocaleDateString("en-US", { month: "short", year: "numeric" });
@@ -2294,7 +2406,7 @@ export async function addAdminReviewDoc(input: {
     location: clampStr(input.location ?? "", 160),
     rating: Math.min(5, Math.max(1, Math.round(input.rating))),
     title: clampStr(input.title ?? "", 120),
-    text: clampStr(input.text, REVIEW_TEXT_MAX),
+    text: cleanText,
     photoUrl: "",
     photoStoragePath: "",
     status: "approved",

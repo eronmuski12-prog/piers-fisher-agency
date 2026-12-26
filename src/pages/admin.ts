@@ -4327,9 +4327,13 @@ function bindEvents(root: HTMLElement): void {
         additionalSections: parseAdditionalSectionsText(String(fd.get("additionalSectionsText") ?? "")),
         sample: state.jobDraft?.sample ?? false,
         affiliateEligible: jobForm.querySelector<HTMLInputElement>('input[name="affiliateEligible"]')?.checked ?? false,
-        ...(String(fd.get("affiliateCommissionRate") ?? "").trim() !== ""
-          ? { affiliateCommissionRate: Math.min(100, Math.max(0, Number(fd.get("affiliateCommissionRate")))) }
-          : {}),
+        ...(() => {
+          const rawRate = String(fd.get("affiliateCommissionRate") ?? "").trim();
+          const parsed = rawRate === "" ? NaN : Number(rawRate);
+          return Number.isFinite(parsed)
+            ? { affiliateCommissionRate: Math.min(100, Math.max(0, parsed)) }
+            : {};
+        })(),
         affiliateCommissionNote: String(fd.get("affiliateCommissionNote") ?? "").trim(),
         createdAt: state.jobDraft?.createdAt,
       };

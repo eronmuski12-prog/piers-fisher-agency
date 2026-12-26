@@ -14,13 +14,15 @@ import {
   updateDoc,
   where,
 } from "firebase/firestore";
-import { httpsCallable } from "firebase/functions";
 import { getDownloadURL, ref, uploadBytes } from "firebase/storage";
 import {
   calculateCommissionAmountUsd,
   DEFAULT_AFFILIATE_DEALS,
   detectDuplicateReferral,
   generateAffiliateRef,
+  isValidAffiliateStatusValue,
+  isValidAffiliateTierValue,
+  normalizeNewAffiliateInput,
 } from "../data/affiliates";
 import type {
   AffiliateAccount,
@@ -41,7 +43,14 @@ import type {
   Job,
 } from "../types";
 import { validateDocumentFileBytes } from "../utils/validation";
-import { db, functions, handleFirestoreError, OperationType, storage } from "./firebase";
+import {
+  auth,
+  db,
+  handleFirestoreError,
+  OperationType,
+  storage,
+  withSecondaryAuthUser,
+} from "./firebase";
 
 const DEALS_DOC_ID = "main";
 const AFFILIATE_INACTIVITY_MS = 30 * 60 * 1000;
@@ -478,7 +487,8 @@ export async function adminUpdateAffiliateAccount(
   }
 }
 
-// Cloud Functions wrappers (owner-only creation/status/tier/remove)
+// Owner/admin affiliate account provisioning & management (direct Auth + Firestore,
+// enforced by firestore.rules without requiring deployed Cloud Functions).
 export async function callAdminCreateAffiliate(input: {
   name: string;
   email: string;
@@ -491,37 +501,79 @@ export async function callAdminCreateAffiliate(input: {
   temporaryPassword: string;
   applicationId?: string;
 }): Promise<{ uid: string; email: string; tier: AffiliateTier }> {
-  if (!functions) throw new Error("Cloud Functions service is unavailable.");
-  const fn = httpsCallable<typeof input, { uid: string; email: string; tier: AffiliateTier }>(
-    functions,
-    "adminCreateAffiliate",
-  );
-  const res = await fn(input);
-  return res.data;
+  if (!db || !auth) throw new Error("Service is temporarily unavailable. Please try again shortly.");
+  const firestore = db;
+  const callerUid = auth.currentUser?.uid ?? "";
+  if (!callerUid) throw new Error("Please sign in again to continue.");
+
+  const validated = normalizeNewAffiliateInput(input);
+  if (!validated.ok) {
+    throw new Error(validated.error);
+  }
+  const { data, temporaryPassword } = validated;
+
+  const createdUid = await withSecondaryAuthUser(data.email, temporaryPassword, async (uid) => {
+    try {
+      await setDoc(doc(firestore, "affiliates", uid), {
+        uid,
+        ...data,
+        createdAt: serverTimestamp(),
+        createdBy: callerUid,
+        lastLoginAt: null,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `affiliates/${uid}`);
+    }
+    return uid;
+  });
+
+  if (data.applicationId) {
+    await updateAffiliateApplication(data.applicationId, {
+      status: "approved",
+      read: true,
+      createdAffiliateUid: createdUid,
+    }).catch((err) => {
+      console.warn("Affiliate account created, but failed to update application status:", err);
+    });
+  }
+
+  return { uid: createdUid, email: data.email, tier: data.tier };
 }
 
 export async function callAdminSetAffiliateStatus(input: {
   uid: string;
   status: AffiliateStatus;
 }): Promise<void> {
-  if (!functions) throw new Error("Cloud Functions service is unavailable.");
-  const fn = httpsCallable<typeof input, { ok: boolean }>(functions, "adminUpdateAffiliateStatus");
-  await fn(input);
+  const uid = (input.uid ?? "").trim();
+  if (!uid) throw new Error("Affiliate UID is required.");
+  if (!isValidAffiliateStatusValue(input.status)) {
+    throw new Error("Invalid affiliate status.");
+  }
+  await adminUpdateAffiliateAccount(uid, { status: input.status });
 }
 
 export async function callAdminSetAffiliateTier(input: {
   uid: string;
   tier: AffiliateTier;
 }): Promise<void> {
-  if (!functions) throw new Error("Cloud Functions service is unavailable.");
-  const fn = httpsCallable<typeof input, { ok: boolean }>(functions, "adminUpdateAffiliateTier");
-  await fn(input);
+  const uid = (input.uid ?? "").trim();
+  if (!uid) throw new Error("Affiliate UID is required.");
+  if (!isValidAffiliateTierValue(input.tier)) {
+    throw new Error("Invalid affiliate tier.");
+  }
+  await adminUpdateAffiliateAccount(uid, { tier: input.tier });
 }
 
 export async function callAdminRemoveAffiliate(input: { uid: string }): Promise<void> {
-  if (!functions) throw new Error("Cloud Functions service is unavailable.");
-  const fn = httpsCallable<typeof input, { ok: boolean }>(functions, "adminRemoveAffiliate");
-  await fn(input);
+  if (!db) throw new Error("Service is temporarily unavailable. Please try again shortly.");
+  const uid = (input.uid ?? "").trim();
+  if (!uid) throw new Error("Affiliate UID is required.");
+  try {
+    await deleteDoc(doc(db, "affiliates", uid));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `affiliates/${uid}`);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -929,24 +981,32 @@ export async function uploadAffiliateResource(input: {
   await uploadBytes(storageRef, input.file, { contentType: fileType });
   const fileUrl = await getDownloadURL(storageRef);
 
-  const docRef = await addDoc(collection(db, "affiliateResources"), {
-    title: input.title.trim().slice(0, 200),
-    description: input.description.trim().slice(0, 1000),
-    category: input.category,
-    fileUrl,
-    fileName: input.file.name.slice(0, 260),
-    contentType: fileType,
-    sizeBytes: input.file.size,
-    storagePath,
-    active: true,
-    createdAt: serverTimestamp(),
-  });
-  return docRef.id;
+  try {
+    const docRef = await addDoc(collection(db, "affiliateResources"), {
+      title: input.title.trim().slice(0, 200) || safeName,
+      description: input.description.trim().slice(0, 1000),
+      category: input.category,
+      fileUrl,
+      fileName: input.file.name.slice(0, 260),
+      contentType: fileType,
+      sizeBytes: input.file.size,
+      storagePath,
+      active: true,
+      createdAt: serverTimestamp(),
+    });
+    return docRef.id;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, "affiliateResources");
+  }
 }
 
 export async function deleteAffiliateResource(id: string): Promise<void> {
   if (!db) return;
-  await deleteDoc(doc(db, "affiliateResources", id));
+  try {
+    await deleteDoc(doc(db, "affiliateResources", id));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `affiliateResources/${id}`);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -980,22 +1040,37 @@ export async function createAffiliateAnnouncement(input: {
   priority: AffiliateAnnouncement["priority"];
 }): Promise<string> {
   if (!db) throw new Error("Database is unavailable.");
-  const refDoc = await addDoc(collection(db, "affiliateAnnouncements"), {
-    title: input.title.trim().slice(0, 200),
-    body: input.body.trim().slice(0, 3000),
-    priority: input.priority,
-    active: true,
-    createdAt: serverTimestamp(),
-  });
-  return refDoc.id;
+  const title = input.title.trim().slice(0, 200);
+  const body = input.body.trim().slice(0, 3000);
+  if (!title || !body) {
+    throw new Error("Title and message are required.");
+  }
+  const priority =
+    input.priority === "important" || input.priority === "urgent" ? input.priority : "info";
+  try {
+    const refDoc = await addDoc(collection(db, "affiliateAnnouncements"), {
+      title,
+      body,
+      priority,
+      active: true,
+      createdAt: serverTimestamp(),
+    });
+    return refDoc.id;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, "affiliateAnnouncements");
+  }
 }
 
 export async function toggleAffiliateAnnouncement(id: string, active: boolean): Promise<void> {
   if (!db) return;
-  await updateDoc(doc(db, "affiliateAnnouncements", id), {
-    active,
-    updatedAt: serverTimestamp(),
-  });
+  try {
+    await updateDoc(doc(db, "affiliateAnnouncements", id), {
+      active,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `affiliateAnnouncements/${id}`);
+  }
 }
 
 // ---------------------------------------------------------------------------

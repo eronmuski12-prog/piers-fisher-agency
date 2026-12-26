@@ -10,14 +10,15 @@ import {
   AFFILIATE_BENEFITS,
   AFFILIATE_FAQS,
   AFFILIATE_INDUSTRIES,
+  AFFILIATE_PAGE_IMAGES,
   AFFILIATE_REGIONS,
   AFFILIATE_STEPS,
   CLIENT_RELATIONSHIP_RANGES,
   HEAR_ABOUT_OPTIONS,
   NETWORK_SIZE_RANGES,
   YEARS_RECRUITING_OPTIONS,
+  type AffiliatePageImage,
 } from "../data/affiliates";
-import { createImagePicker, renderImageHtml } from "../data/images";
 import {
   fetchPublicAffiliateDeals,
   submitAffiliateApplication,
@@ -107,7 +108,17 @@ function clearDraft(): void {
   }
 }
 
-function renderDealsSectionHtml(deals: AffiliateDealsConfig | null, dealImgId: string): string {
+function renderAffiliateImg(
+  image: AffiliatePageImage,
+  options: { className?: string; lazy?: boolean } = {},
+): string {
+  const classes = [options.className, image.positionClass].filter(Boolean).join(" ");
+  const loading = options.lazy === false ? "eager" : "lazy";
+  const decoding = options.lazy === false ? "sync" : "async";
+  return `<img${classes ? ` class="${escapeHtml(classes)}"` : ""} src="${escapeHtml(image.src)}" width="${image.width}" height="${image.height}" alt="${escapeHtml(image.alt)}" loading="${loading}" decoding="${decoding}" />`;
+}
+
+function renderDealsSectionHtml(deals: AffiliateDealsConfig | null): string {
   if (!deals || !deals.showPublicly) {
     return `
       <section class="section section-alt" id="deals">
@@ -122,15 +133,12 @@ function renderDealsSectionHtml(deals: AffiliateDealsConfig | null, dealImgId: s
                 Detailed percentages and tier schedules are shared privately inside your approved
                 Affiliate Portal.
               </p>
-              <p class="meta-line">
-                Accounts are created by invitation after approval. There is no self sign-up.
-              </p>
               <div>
                 <a href="#apply" class="btn btn-primary">Apply to become an affiliate</a>
               </div>
             </div>
             <div class="aff-deal-visual">
-              ${renderImageHtml(dealImgId, { sizes: "(max-width: 900px) 100vw, 40vw", widths: [480, 800] })}
+              ${renderAffiliateImg(AFFILIATE_PAGE_IMAGES.deals)}
               <div class="aff-deal-visual-caption">
                 Every referral receives a reference number and timestamped claim date before review begins.
               </div>
@@ -179,7 +187,7 @@ function renderDealsSectionHtml(deals: AffiliateDealsConfig | null, dealImgId: s
           </div>
 
           <div class="aff-deal-visual">
-            ${renderImageHtml(dealImgId, { sizes: "(max-width: 900px) 100vw, 40vw", widths: [480, 800] })}
+            ${renderAffiliateImg(AFFILIATE_PAGE_IMAGES.deals)}
             <div class="aff-deal-visual-caption">
               <strong>Co-recruiting splits by tier</strong>
               <ul class="check-list" style="margin:0.75rem 0 0;">
@@ -199,21 +207,13 @@ function renderPage(deals: AffiliateDealsConfig | null): void {
   const root = qs("#main-content");
   if (!root) return;
 
-  const picker = createImagePicker();
-  const heroImg = picker.pick("handshakes");
-  const dealImg = picker.pick("boardrooms");
-  const faqImg = picker.pick("interviews");
-  const applyImg = picker.pick("offices");
   const draft = loadDraft();
 
   root.innerHTML = `
     <section class="aff-hero">
-      ${renderImageHtml(heroImg.id, {
+      ${renderAffiliateImg(AFFILIATE_PAGE_IMAGES.hero, {
         className: "aff-hero-media",
         lazy: false,
-        blurUp: false,
-        sizes: "100vw",
-        widths: [800, 1280, 1920],
       })}
       <div class="aff-hero-scrim" aria-hidden="true"></div>
       <div class="container aff-hero-content">
@@ -227,9 +227,6 @@ function renderPage(deals: AffiliateDealsConfig | null): void {
           <a href="#apply" class="btn btn-primary" data-scroll-apply>Apply to become an affiliate</a>
           <a href="/affiliates/login" class="btn btn-outline" style="color:#FAF7F0;border-color:rgba(250,247,240,0.45);">Affiliate login</a>
         </div>
-        <p class="aff-invite-note">
-          Accounts are created by invitation after approval. There is no self sign-up.
-        </p>
       </div>
     </section>
 
@@ -243,12 +240,11 @@ function renderPage(deals: AffiliateDealsConfig | null): void {
           </p>
         </div>
         <div class="aff-steps-grid" data-reveal>
-          ${AFFILIATE_STEPS.map((item) => {
-            const img = picker.pick(item.imageCategory);
-            return `
+          ${AFFILIATE_STEPS.map(
+            (item) => `
               <article class="aff-card">
                 <div class="aff-card-media">
-                  ${renderImageHtml(img.id, { sizes: "(max-width: 768px) 100vw, 25vw", widths: [480, 720] })}
+                  ${renderAffiliateImg(item.image)}
                   <span class="aff-step-num">Step ${item.step}</span>
                 </div>
                 <div class="aff-card-body">
@@ -256,8 +252,8 @@ function renderPage(deals: AffiliateDealsConfig | null): void {
                   <p>${escapeHtml(item.summary)}</p>
                 </div>
               </article>
-            `;
-          }).join("")}
+            `,
+          ).join("")}
         </div>
       </div>
     </section>
@@ -269,25 +265,24 @@ function renderPage(deals: AffiliateDealsConfig | null): void {
           <h2 class="section-title">Built for serious recruiting partnerships</h2>
         </div>
         <div class="aff-benefits-grid" data-reveal>
-          ${AFFILIATE_BENEFITS.map((item) => {
-            const img = picker.pick(item.imageCategory);
-            return `
+          ${AFFILIATE_BENEFITS.map(
+            (item) => `
               <article class="aff-card">
                 <div class="aff-card-media">
-                  ${renderImageHtml(img.id, { sizes: "(max-width: 768px) 100vw, 25vw", widths: [480, 720] })}
+                  ${renderAffiliateImg(item.image)}
                 </div>
                 <div class="aff-card-body">
                   <h3>${escapeHtml(item.title)}</h3>
                   <p>${escapeHtml(item.summary)}</p>
                 </div>
               </article>
-            `;
-          }).join("")}
+            `,
+          ).join("")}
         </div>
       </div>
     </section>
 
-    ${renderDealsSectionHtml(deals, dealImg.id)}
+    ${renderDealsSectionHtml(deals)}
 
     <section class="section" id="who-we-work-with">
       <div class="container">
@@ -296,20 +291,19 @@ function renderPage(deals: AffiliateDealsConfig | null): void {
           <h2 class="section-title">Experienced partners across global verticals</h2>
         </div>
         <div class="aff-audience-grid" data-reveal>
-          ${AFFILIATE_AUDIENCE.map((item) => {
-            const img = picker.pick(item.imageCategory);
-            return `
+          ${AFFILIATE_AUDIENCE.map(
+            (item) => `
               <article class="aff-card">
                 <div class="aff-card-media">
-                  ${renderImageHtml(img.id, { sizes: "(max-width: 768px) 100vw, 33vw", widths: [480, 760] })}
+                  ${renderAffiliateImg(item.image)}
                 </div>
                 <div class="aff-card-body">
                   <h3>${escapeHtml(item.title)}</h3>
                   <p>${escapeHtml(item.summary)}</p>
                 </div>
               </article>
-            `;
-          }).join("")}
+            `,
+          ).join("")}
         </div>
       </div>
     </section>
@@ -318,7 +312,7 @@ function renderPage(deals: AffiliateDealsConfig | null): void {
       <div class="container">
         <div class="aff-faq-layout" data-reveal>
           <div class="aff-faq-media">
-            ${renderImageHtml(faqImg.id, { sizes: "(max-width: 900px) 100vw, 38vw", widths: [480, 800] })}
+            ${renderAffiliateImg(AFFILIATE_PAGE_IMAGES.faq)}
           </div>
           <div style="display:grid;gap:1.25rem;">
             <div>
@@ -344,16 +338,13 @@ function renderPage(deals: AffiliateDealsConfig | null): void {
       <div class="container">
         <div class="aff-apply-layout" data-reveal>
           <aside class="aff-apply-aside">
-            ${renderImageHtml(applyImg.id, { sizes: "(max-width: 960px) 100vw, 32vw", widths: [480, 760] })}
+            ${renderAffiliateImg(AFFILIATE_PAGE_IMAGES.apply)}
             <div class="aff-apply-aside-body">
               <p class="section-kicker" style="margin:0;">Become an affiliate</p>
               <h2 style="font-family:var(--font-serif);font-size:1.55rem;margin:0;">Invitation-only partner review</h2>
               <p style="margin:0;color:var(--text-muted);font-size:0.92rem;line-height:1.6;">
                 Every application is reviewed directly by our leadership team. Your progress saves
                 automatically in this browser until you submit (uploaded files are never stored locally).
-              </p>
-              <p class="meta-line" style="margin:0;">
-                Accounts are created by invitation after approval. There is no self sign-up.
               </p>
               <p class="meta-line" style="margin:0;">
                 Already approved? <a href="/affiliates/login" class="email-inline-link">Affiliate login</a>
@@ -721,8 +712,7 @@ function bindFormHandlers(): void {
             Thank you. We will review your application and respond using the details you provided.
           </h2>
           <p style="margin:0;color:var(--text-muted);line-height:1.6;">
-            Please keep your reference number for your records. Accounts are created by invitation
-            after approval — there is no self sign-up.
+            Please keep your reference number for your records.
           </p>
           <div class="aff-ref-badge" aria-label="Application reference number">${escapeHtml(result.referenceNumber)}</div>
           <div style="display:flex;gap:0.75rem;flex-wrap:wrap;margin-top:0.5rem;">
