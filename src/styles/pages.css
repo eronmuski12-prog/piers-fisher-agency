@@ -1429,6 +1429,22 @@
   color: var(--accent-gold, #c6a15b);
 }
 
+.article-copy-btn {
+  width: 44px;
+  height: 44px;
+  min-height: 44px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.article-copy-btn:hover {
+  border-color: var(--accent-gold, #c6a15b);
+  color: var(--accent-gold, #c6a15b);
+}
+
 .article-copy-btn.is-copied {
   border-color: var(--accent-gold, #c6a15b);
   color: var(--accent-gold, #c6a15b);

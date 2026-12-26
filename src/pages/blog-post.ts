@@ -26,6 +26,10 @@ import { initImageFallbacks } from "../utils/image-fallback";
 import { getQueryParam } from "../utils/query";
 import { sanitizeExternalUrl } from "../utils/security";
 
+const SHARE_ICON_SVG = `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line></svg>`;
+
+const CHECK_ICON_SVG = `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>`;
+
 function setMetaContent(selector: string, content: string): void {
   const el = document.querySelector<HTMLMetaElement>(selector);
   if (el) {
@@ -349,8 +353,14 @@ function renderBlogPostPage(): void {
           <header class="article-header">
             <div class="article-top-bar">
               <a href="/blog" class="article-back-link">&larr; Back to blog</a>
-              <button type="button" class="btn btn-outline btn-xs article-copy-btn" data-copy-article-link aria-label="Copy article link">
-                Copy link
+              <button
+                type="button"
+                class="btn btn-outline article-copy-btn"
+                data-copy-article-link
+                aria-label="Share article link"
+                title="Share article link"
+              >
+                ${SHARE_ICON_SVG}
               </button>
             </div>
             <div class="article-meta-bar">
@@ -379,7 +389,16 @@ function renderBlogPostPage(): void {
               <p class="meta-line">${escapeHtml(post.authorRole ?? "Executive Search & Advisory")} &middot; ${escapeHtml(post.date)}</p>
             </div>
             <div class="article-author-actions">
-              <button type="button" class="btn btn-outline btn-sm" data-copy-article-link>Copy link</button>
+              <button
+                type="button"
+                class="btn btn-outline article-copy-btn"
+                data-copy-article-link
+                aria-label="Share article link"
+                title="Share article link"
+              >
+                ${SHARE_ICON_SVG}
+              </button>
+              <span class="sr-only" aria-live="polite" data-article-share-live></span>
               <a href="/contact" class="btn btn-primary btn-sm">Contact us</a>
             </div>
           </div>
@@ -433,10 +452,12 @@ function renderBlogPostPage(): void {
   initImageFallbacks(root);
   initBlurUpImages(root);
 
-  // Wire Copy link buttons
+  // Wire share / copy-link icon buttons
   const copyButtons = root.querySelectorAll<HTMLButtonElement>("[data-copy-article-link]");
+  const liveRegion = root.querySelector<HTMLElement>("[data-article-share-live]");
   const canonicalUrl = `https://piersfisheragency.com${getBlogPostPath(post.slug)}`;
   copyButtons.forEach((btn) => {
+    let resetTimer = 0;
     btn.addEventListener("click", async () => {
       const targetUrl = window.location.href || canonicalUrl;
       let copied = false;
@@ -462,12 +483,25 @@ function renderBlogPostPage(): void {
         }
         input.remove();
       }
-      const prev = btn.textContent ?? "Copy link";
-      btn.textContent = copied ? "Link copied" : "Copy failed";
+      if (resetTimer) {
+        window.clearTimeout(resetTimer);
+      }
+      const statusText = copied ? "Link copied" : "Copy failed";
+      btn.innerHTML = copied ? CHECK_ICON_SVG : SHARE_ICON_SVG;
+      btn.title = statusText;
+      btn.setAttribute("aria-label", statusText);
       btn.classList.toggle("is-copied", copied);
-      window.setTimeout(() => {
-        btn.textContent = prev;
+      if (liveRegion) {
+        liveRegion.textContent = statusText;
+      }
+      resetTimer = window.setTimeout(() => {
+        btn.innerHTML = SHARE_ICON_SVG;
+        btn.title = "Share article link";
+        btn.setAttribute("aria-label", "Share article link");
         btn.classList.remove("is-copied");
+        if (liveRegion) {
+          liveRegion.textContent = "";
+        }
       }, 2200);
     });
   });
